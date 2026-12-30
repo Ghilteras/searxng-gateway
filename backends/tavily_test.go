@@ -1,7 +1,9 @@
 package backends
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -304,6 +306,7 @@ func TestTavilyAmbiguousFailuresRemainUnannotated(t *testing.T) {
 	}{
 		{name: "forbidden", status: http.StatusForbidden, want: ErrCodeAuth},
 		{name: "rate limit", status: http.StatusTooManyRequests, want: ErrCodeRateLimit},
+		{name: "capacity limited", status: 434, want: ErrCodeDegraded},
 		{name: "unknown 4xx", status: http.StatusBadRequest, want: http.StatusBadRequest},
 		{name: "malformed body", status: http.StatusOK, body: "not json", want: ErrCodeInvalidResponse},
 		{name: "network", url: "http://127.0.0.1:1", want: ErrCodeNetwork},
@@ -326,6 +329,9 @@ func TestTavilyAmbiguousFailuresRemainUnannotated(t *testing.T) {
 			backendErr, ok := err.(*BackendError)
 			if !ok || backendErr.Code != tt.want {
 				t.Fatalf("error = %T (%v), want BackendError code %d", err, err, tt.want)
+			}
+			if tt.status == 434 && backendErr.UnavailabilityReason != "" {
+				t.Errorf("UnavailabilityReason = %q, want empty", backendErr.UnavailabilityReason)
 			}
 			if backendErr.UnavailabilityReason != "" {
 				t.Errorf("UnavailabilityReason = %q, want empty", backendErr.UnavailabilityReason)
@@ -381,6 +387,16 @@ func TestTavilyAmbiguousFailuresRemainUnannotated(t *testing.T) {
 			t.Error("response body was not closed")
 		}
 	})
+}
+
+func TestTavilyContextCancellationIsWrapped(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	b := newTestTavilyBackend("http://127.0.0.1:1", "key", "basic", false, false)
+	_, err := b.Search(SearchOptions{Query: "test", Context: ctx})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want wrapped context.Canceled", err)
+	}
 }
 
 func TestTavilyBackend_Search_RateLimit(t *testing.T) {

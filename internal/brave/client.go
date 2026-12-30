@@ -165,6 +165,26 @@ func parseRateLimitHeaders(h http.Header) *RateLimit {
 // header values to Prometheus gauges. When a header is absent or its
 // value is invalid, the corresponding gauge is cleared so that stale
 // values from a prior response are never reported as current.
+// MonthlyResetDelay returns the provider-indicated delay until the monthly
+// request window resets, parsed from the second value of X-RateLimit-Reset
+// (the monthly value). Missing, malformed, nonpositive, nonfinite or
+// greater-than-32-day values are rejected.
+func MonthlyResetDelay(h http.Header) (time.Duration, bool) {
+	v := h.Get("X-RateLimit-Reset")
+	if v == "" {
+		return 0, false
+	}
+	parts := strings.Split(v, ",")
+	if len(parts) < 2 {
+		return 0, false
+	}
+	val, err := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+	if err != nil || math.IsNaN(val) || math.IsInf(val, 0) || val <= 0 || val > 32*24*60*60 {
+		return 0, false
+	}
+	return time.Duration(val * float64(time.Second)), true
+}
+
 func ObserveRateLimitHeaders(h http.Header) {
 	rl := parseRateLimitHeaders(h)
 

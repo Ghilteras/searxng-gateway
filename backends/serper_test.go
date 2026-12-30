@@ -101,6 +101,37 @@ func TestSerperNetworkAndCancellation(t *testing.T) {
 	if !errors.As(err, &be) || be.Code == ErrCodeUnavailable {
 		t.Fatalf("unexpected cancellation error: %v", err)
 	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want wrapped context.Canceled", err)
+	}
+}
+
+func TestSerperHTTPErrorClassification(t *testing.T) {
+	tests := []struct {
+		status int
+		code   int
+		reason string
+	}{
+		{http.StatusUnauthorized, ErrCodeAuth, UnavailabilityCredentialsRejected},
+		{http.StatusForbidden, ErrCodeAuth, ""},
+		{http.StatusTooManyRequests, ErrCodeRateLimit, ""},
+	}
+	for _, tt := range tests {
+		t.Run(http.StatusText(tt.status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+			}))
+			defer srv.Close()
+			b := NewSerperBackend("key", time.Second)
+			b.BaseURL = srv.URL
+			_, err := b.Search(SearchOptions{Query: "q"})
+			assertBackendCode(t, err, tt.code)
+			var be *BackendError
+			if !errors.As(err, &be) || be.UnavailabilityReason != tt.reason {
+				t.Errorf("UnavailabilityReason = %q, want %q", be.UnavailabilityReason, tt.reason)
+			}
+		})
+	}
 }
 
 func TestConfiguredPoolOrderAndKeylessExclusion(t *testing.T) {

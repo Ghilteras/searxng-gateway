@@ -92,8 +92,49 @@ func TestExaBackend_AutoAPIFailureIsNotReportedAsUnconfigured(t *testing.T) {
 		t.Fatalf("API failure was misreported as configuration failure: %v", err)
 	}
 	var backendErr *BackendError
-	if !errors.As(err, &backendErr) || !strings.Contains(backendErr.Err.Error(), "exa api search failed") {
-		t.Fatalf("expected wrapped API search failure, got %v", err)
+	if !errors.As(err, &backendErr) || backendErr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected original API status 503, got %v", err)
+	}
+}
+
+func TestExaAPIErrorClassification(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		body   string
+		code   int
+		reason string
+	}{
+		{"no more credits", 402, `{"tag":"NO_MORE_CREDITS"}`, 402, UnavailabilityQuotaExhausted},
+		{"api key budget", 402, `{"tag":"API_KEY_BUDGET_EXCEEDED"}`, 402, UnavailabilityQuotaExhausted},
+		{"team budget", 402, `{"tag":"TEAM_BUDGET_EXCEEDED"}`, 402, UnavailabilityQuotaExhausted},
+		{"payment required", 402, `{"tag":"X402_PAYMENT_REQUIRED"}`, 402, ""},
+		{"unknown", 402, `{"tag":"OTHER"}`, 402, ""},
+		{"absent", 402, `{}`, 402, ""},
+		{"401", 401, "", ErrCodeAuth, UnavailabilityCredentialsRejected},
+		{"403", 403, "", ErrCodeAuth, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer srv.Close()
+			b := NewExaBackend(ExaModeAPI, "key", time.Second, "", "", 10)
+			b.BaseURL = srv.URL
+			_, err := b.Search(SearchOptions{Query: "q"})
+			var be *BackendError
+			if !errors.As(err, &be) {
+				t.Fatalf("error = %v, want BackendError", err)
+			}
+			if be.Code != tt.code || be.UnavailabilityReason != tt.reason {
+				t.Fatalf("BackendError = {Code:%d Reason:%q}, want {%d %q}", be.Code, be.UnavailabilityReason, tt.code, tt.reason)
+			}
+			if be.RetryAfter != 0 {
+				t.Fatalf("RetryAfter = %v, want 0", be.RetryAfter)
+			}
+		})
 	}
 }
 

@@ -14,6 +14,37 @@ import (
 	"sx/internal/metrics"
 )
 
+func TestMonthlyResetDelay(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  time.Duration
+		ok    bool
+	}{
+		{"valid", "1, 3600", time.Hour, true},
+		{"missing", "", 0, false},
+		{"single value", "3600", 0, false},
+		{"zero", "1, 0", 0, false},
+		{"negative", "1, -1", 0, false},
+		{"malformed", "1, abc", 0, false},
+		{"nan", "1, NaN", 0, false},
+		{"positive infinity", "1, +Inf", 0, false},
+		{"over 32 days", "1, 2764801", 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := make(http.Header)
+			if tt.value != "" {
+				h.Set("X-RateLimit-Reset", tt.value)
+			}
+			got, ok := MonthlyResetDelay(h)
+			if got != tt.want || ok != tt.ok {
+				t.Fatalf("MonthlyResetDelay(%q) = (%v, %v), want (%v, %v)", tt.value, got, ok, tt.want, tt.ok)
+			}
+		})
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------

@@ -139,7 +139,32 @@ func TestParallelBackend_AuthErrors(t *testing.T) {
 		b.BaseURL = server.URL
 		_, err := b.Search(SearchOptions{Query: "q"})
 		assertBackendCode(t, err, ErrCodeAuth)
+		var backendErr *BackendError
+		if !errors.As(err, &backendErr) {
+			t.Fatalf("error = %T, want *BackendError", err)
+		}
+		if status == http.StatusUnauthorized && backendErr.UnavailabilityReason != UnavailabilityCredentialsRejected {
+			t.Errorf("401 UnavailabilityReason = %q, want %q", backendErr.UnavailabilityReason, UnavailabilityCredentialsRejected)
+		}
+		if status == http.StatusForbidden && backendErr.UnavailabilityReason != "" {
+			t.Errorf("403 UnavailabilityReason = %q, want empty", backendErr.UnavailabilityReason)
+		}
 		server.Close()
+	}
+}
+
+func TestParallelBackend_PaymentRequired(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusPaymentRequired)
+	}))
+	defer server.Close()
+	b := NewParallelBackend("test-key", 2*time.Second)
+	b.BaseURL = server.URL
+	_, err := b.Search(SearchOptions{Query: "q"})
+	assertBackendCode(t, err, http.StatusPaymentRequired)
+	var backendErr *BackendError
+	if !errors.As(err, &backendErr) || backendErr.UnavailabilityReason != UnavailabilityQuotaExhausted {
+		t.Fatalf("error = %#v, want quota_exhausted", err)
 	}
 }
 
@@ -153,6 +178,10 @@ func TestParallelBackend_RateLimit(t *testing.T) {
 	b.BaseURL = server.URL
 	_, err := b.Search(SearchOptions{Query: "q"})
 	assertBackendCode(t, err, ErrCodeRateLimit)
+	var backendErr *BackendError
+	if !errors.As(err, &backendErr) || backendErr.UnavailabilityReason != "" {
+		t.Fatalf("error = %#v, want no unavailability reason", err)
+	}
 }
 
 func TestParallelBackendErrorDoesNotExposeVendorBody(t *testing.T) {
@@ -219,6 +248,9 @@ func TestParallelBackend_ContextCancellation(t *testing.T) {
 	results, err := b.Search(SearchOptions{Query: "q", Context: ctx})
 	if err == nil {
 		t.Fatal("expected an error from a cancelled context")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want wrapped context.Canceled", err)
 	}
 	if len(results) != 0 {
 		t.Fatalf("expected no fabricated results, got %#v", results)

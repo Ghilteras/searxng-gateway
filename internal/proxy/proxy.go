@@ -1243,7 +1243,17 @@ func classifyPremiumOutcome(parent context.Context, results []backends.SearchRes
 	}
 	var backendErr *backends.BackendError
 	if errors.As(err, &backendErr) {
+		switch backendErr.UnavailabilityReason {
+		case backends.UnavailabilityQuotaExhausted:
+			return "quota"
+		case backends.UnavailabilityCredentialsRejected:
+			return "auth"
+		case backends.UnavailabilityDisabled:
+			return "not_configured"
+		}
 		switch {
+		case backendErr.Code == 434:
+			return "degraded"
 		case backendErr.Code == backends.ErrCodeUnavailable:
 			return "not_configured"
 		case backendErr.Code == backends.ErrCodeDegraded:

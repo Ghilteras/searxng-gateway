@@ -118,7 +118,7 @@ func (t *TavilyBackend) Search(opts SearchOptions) ([]SearchResult, error) {
 	if err != nil {
 		return nil, &BackendError{
 			Backend: t.Name(),
-			Err:     fmt.Errorf("failed to create request: %v", err),
+			Err:     fmt.Errorf("failed to create request: %w", err),
 			Code:    ErrCodeNetwork,
 		}
 	}
@@ -130,7 +130,7 @@ func (t *TavilyBackend) Search(opts SearchOptions) ([]SearchResult, error) {
 	if err != nil {
 		return nil, &BackendError{
 			Backend: t.Name(),
-			Err:     fmt.Errorf("request failed: %v", err),
+			Err:     fmt.Errorf("request failed: %w", err),
 			Code:    ErrCodeNetwork,
 		}
 	}
@@ -140,7 +140,7 @@ func (t *TavilyBackend) Search(opts SearchOptions) ([]SearchResult, error) {
 	if err != nil {
 		return nil, &BackendError{
 			Backend: t.Name(),
-			Err:     fmt.Errorf("failed to read response: %v", err),
+			Err:     fmt.Errorf("failed to read response: %w", err),
 			Code:    ErrCodeInvalidResponse,
 		}
 	}
@@ -164,6 +164,12 @@ func (t *TavilyBackend) Search(opts SearchOptions) ([]SearchResult, error) {
 				Backend: t.Name(),
 				Err:     fmt.Errorf("rate limited (HTTP %d)", resp.StatusCode),
 				Code:    ErrCodeRateLimit,
+			}
+		case 434:
+			return nil, &BackendError{
+				Backend: t.Name(),
+				Err:     fmt.Errorf("capacity limited (HTTP %d)", resp.StatusCode),
+				Code:    ErrCodeDegraded,
 			}
 		case 432, 433:
 			return nil, (&BackendError{

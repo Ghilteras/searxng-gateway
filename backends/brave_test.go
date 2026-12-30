@@ -1,7 +1,9 @@
 package backends
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +14,62 @@ import (
 
 	"sx/internal/metrics"
 )
+
+func TestBraveErrorClassification(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		body   string
+		reset  string
+		code   int
+		reason string
+		retry  time.Duration
+	}{
+		{"429 quota", 429, `{"error":{"code":"QUOTA_LIMITED"}}`, "1, 3600", 429, UnavailabilityQuotaExhausted, time.Hour},
+		{"429 rate limit", 429, `{"error":{"code":"RATE_LIMITED"}}`, "", ErrCodeRateLimit, "", 0},
+		{"429 unknown", 429, `{"error":{"code":"OTHER"}}`, "", ErrCodeRateLimit, "", 0},
+		{"429 malformed", 429, `{`, "", ErrCodeRateLimit, "", 0},
+		{"402 credits", 402, `{"error":{"code":"CREDIT_EXHAUSTED"}}`, "", 402, UnavailabilityQuotaExhausted, 0},
+		{"402 usage", 402, `{"error":{"code":"USAGE_LIMIT_EXCEEDED"}}`, "", 402, UnavailabilityQuotaExhausted, 0},
+		{"402 unknown", 402, `{"error":{"code":"OTHER"}}`, "", 402, "", 0},
+		{"401", 401, "", "", ErrCodeAuth, UnavailabilityCredentialsRejected, 0},
+		{"422 token", 422, `{"error":{"code":"SUBSCRIPTION_TOKEN_INVALID"}}`, "", ErrCodeAuth, UnavailabilityCredentialsRejected, 0},
+		{"422 other", 422, `{"error":{"code":"OTHER"}}`, "", 422, "", 0},
+		{"403", 403, "", "", ErrCodeAuth, "", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tt.reset != "" {
+					w.Header().Set("X-RateLimit-Reset", tt.reset)
+				}
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer srv.Close()
+			b := newTestBraveBackend(srv.URL, "key")
+			_, err := b.Search(SearchOptions{Query: "q"})
+			var be *BackendError
+			if !errors.As(err, &be) {
+				t.Fatalf("error = %v, want BackendError", err)
+			}
+			if be.Code != tt.code || be.UnavailabilityReason != tt.reason || be.RetryAfter != tt.retry {
+				t.Fatalf("BackendError = {Code:%d Reason:%q RetryAfter:%v}, want {%d %q %v}", be.Code, be.UnavailabilityReason, be.RetryAfter, tt.code, tt.reason, tt.retry)
+			}
+		})
+	}
+}
+
+func TestBraveSearchPreservesContextCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	b := NewBraveBackend("key", time.Second)
+	b.BaseURL = "http://127.0.0.1:1"
+	_, err := b.Search(SearchOptions{Context: ctx, Query: "q"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Search error = %v, want context.Canceled", err)
+	}
+}
 
 func TestBraveErrorDoesNotExposeVendorBody(t *testing.T) {
 	const vendorBody = "VENDOR_PRIVATE_BRAVE_BODY_91d7"

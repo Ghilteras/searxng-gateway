@@ -50,12 +50,13 @@ func newStructuralPredicateProxy(t *testing.T, bm *breaker.Manager, tavilyErr er
 
 func TestV3StructuralProviderFailureAllowsNoResults(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		code   int
-		reason string
+		name        string
+		code        int
+		reason      string
+		wantOutcome string
 	}{
-		{name: "quota exhaustion 432", code: 432, reason: backends.UnavailabilityQuotaExhausted},
-		{name: "credentials rejected 433", code: 433, reason: backends.UnavailabilityCredentialsRejected},
+		{"quota exhaustion 432", 432, backends.UnavailabilityQuotaExhausted, "quota"},
+		{"credentials rejected 401", 401, backends.UnavailabilityCredentialsRejected, "auth"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs syncLogSink
@@ -64,7 +65,7 @@ func TestV3StructuralProviderFailureAllowsNoResults(t *testing.T) {
 			t.Cleanup(func() { log.SetOutput(previous) })
 			p, _ := newStructuralPredicateProxy(t, breaker.New(), structuralTavilyFailure(tc.code, tc.reason, "provider rejected account"))
 			searchZeroResult(t, p, fmt.Sprintf("structural-%d", tc.code), true)
-			for _, field := range []string{`"provider":"tavily"`, `"outcome":"quota"`, fmt.Sprintf(`"eligibility_reason":"%s"`, tc.reason)} {
+			for _, field := range []string{`"provider":"tavily"`, "\"outcome\":\"" + tc.wantOutcome + "\"", fmt.Sprintf(`"eligibility_reason":"%s"`, tc.reason)} {
 				if !strings.Contains(logs.String(), field) {
 					t.Errorf("diagnostic missing %q: %s", field, logs.String())
 				}

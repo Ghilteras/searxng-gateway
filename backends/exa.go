@@ -20,6 +20,22 @@ const (
 
 var markdownLinkRe = regexp.MustCompile(`\[([^\]]+)\]\((https?://[^)]+)\)`)
 
+type exaErrorEnvelope struct {
+	Tag string `json:"tag"`
+}
+
+func exaQuotaTag(body []byte) bool {
+	var env exaErrorEnvelope
+	if err := json.Unmarshal(body, &env); err != nil {
+		return false
+	}
+	switch env.Tag {
+	case "NO_MORE_CREDITS", "API_KEY_BUDGET_EXCEEDED", "TEAM_BUDGET_EXCEEDED":
+		return true
+	}
+	return false
+}
+
 // ExaBackend supports Exa via direct API or MCP.
 type ExaBackend struct {
 	Mode       string
@@ -108,7 +124,7 @@ func (e *ExaBackend) Search(opts SearchOptions) ([]SearchResult, error) {
 			return e.searchMCP(searchContext(opts), query, count)
 		}
 		if apiErr != nil {
-			return nil, &BackendError{Backend: e.Name(), Err: fmt.Errorf("exa api search failed: %w", apiErr), Code: ErrCodeUnavailable}
+			return nil, apiErr
 		}
 		return nil, &BackendError{Backend: e.Name(), Err: fmt.Errorf("exa not configured (need API key or MCP URL)"), Code: ErrCodeUnavailable}
 	}
@@ -206,13 +222,24 @@ func (e *ExaBackend) searchAPI(ctx context.Context, query string, count int) ([]
 		return nil, &BackendError{Backend: e.Name(), Err: err, Code: ErrCodeInvalidResponse}
 	}
 	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			return nil, &BackendError{Backend: e.Name(), Err: fmt.Errorf("authentication failed (HTTP %d)", resp.StatusCode), Code: ErrCodeAuth}
+		code := resp.StatusCode
+		switch code {
+		case http.StatusUnauthorized:
+			return nil, (&BackendError{Backend: e.Name(), Err: fmt.Errorf("authentication failed (HTTP %d)", code), Code: ErrCodeAuth}).WithUnavailabilityReason(UnavailabilityCredentialsRejected)
+		case http.StatusForbidden:
+			return nil, &BackendError{Backend: e.Name(), Err: fmt.Errorf("authentication failed (HTTP %d)", code), Code: ErrCodeAuth}
+		case http.StatusPaymentRequired:
+			backendErr := &BackendError{Backend: e.Name(), Err: fmt.Errorf("HTTP %d", code), Code: code}
+			if exaQuotaTag(body) {
+				backendErr.Err = fmt.Errorf("account credits exhausted (HTTP %d)", code)
+				backendErr.WithUnavailabilityReason(UnavailabilityQuotaExhausted)
+			}
+			return nil, backendErr
+		case http.StatusTooManyRequests:
+			return nil, &BackendError{Backend: e.Name(), Err: fmt.Errorf("rate limited (HTTP %d)", code), Code: ErrCodeRateLimit}
+		default:
+			return nil, &BackendError{Backend: e.Name(), Err: fmt.Errorf("HTTP %d", code), Code: code}
 		}
-		if resp.StatusCode == http.StatusTooManyRequests {
-			return nil, &BackendError{Backend: e.Name(), Err: fmt.Errorf("rate limited (HTTP %d)", resp.StatusCode), Code: ErrCodeRateLimit}
-		}
-		return nil, &BackendError{Backend: e.Name(), Err: fmt.Errorf("HTTP %d", resp.StatusCode), Code: resp.StatusCode}
 	}
 
 	var parsed exaAPIResponse

@@ -83,6 +83,9 @@ type BackendError struct {
 	Err                  error
 	Code                 int // HTTP status code or custom error code
 	UnavailabilityReason string
+	// RetryAfter is the provider-indicated delay before retrying after a
+	// structural quota response; zero when the provider gave no usable reset.
+	RetryAfter time.Duration
 }
 
 const (

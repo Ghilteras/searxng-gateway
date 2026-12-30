@@ -126,8 +126,12 @@ func (p *ParallelBackend) Search(opts SearchOptions) ([]SearchResult, error) {
 
 	if resp.StatusCode != http.StatusOK {
 		switch resp.StatusCode {
-		case http.StatusUnauthorized, http.StatusForbidden:
+		case http.StatusUnauthorized:
+			return nil, (&BackendError{Backend: p.Name(), Err: fmt.Errorf("authentication failed (HTTP %d)", resp.StatusCode), Code: ErrCodeAuth}).WithUnavailabilityReason(UnavailabilityCredentialsRejected)
+		case http.StatusForbidden:
 			return nil, &BackendError{Backend: p.Name(), Err: fmt.Errorf("authentication failed (HTTP %d)", resp.StatusCode), Code: ErrCodeAuth}
+		case http.StatusPaymentRequired:
+			return nil, (&BackendError{Backend: p.Name(), Err: fmt.Errorf("insufficient credit (HTTP %d)", resp.StatusCode), Code: http.StatusPaymentRequired}).WithUnavailabilityReason(UnavailabilityQuotaExhausted)
 		case http.StatusTooManyRequests:
 			return nil, &BackendError{Backend: p.Name(), Err: fmt.Errorf("rate limited (HTTP %d)", resp.StatusCode), Code: ErrCodeRateLimit}
 		default:

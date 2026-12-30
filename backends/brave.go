@@ -65,6 +65,20 @@ type braveResult struct {
 	Age         string `json:"age,omitempty"`
 }
 
+type braveErrorEnvelope struct {
+	Error struct {
+		Code string `json:"code"`
+	} `json:"error"`
+}
+
+func braveErrorCode(body []byte) string {
+	var env braveErrorEnvelope
+	if err := json.Unmarshal(body, &env); err != nil {
+		return ""
+	}
+	return env.Error.Code
+}
+
 // Search performs a search against Brave Search API
 func (b *BraveBackend) Search(opts SearchOptions) ([]SearchResult, error) {
 	if !b.IsAvailable() {
@@ -114,7 +128,7 @@ func (b *BraveBackend) Search(opts SearchOptions) ([]SearchResult, error) {
 	if err != nil {
 		return nil, &BackendError{
 			Backend: b.Name(),
-			Err:     fmt.Errorf("failed to create request: %v", err),
+			Err:     fmt.Errorf("failed to create request: %w", err),
 			Code:    ErrCodeNetwork,
 		}
 	}
@@ -127,7 +141,7 @@ func (b *BraveBackend) Search(opts SearchOptions) ([]SearchResult, error) {
 	if err != nil {
 		return nil, &BackendError{
 			Backend: b.Name(),
-			Err:     fmt.Errorf("request failed: %v", err),
+			Err:     fmt.Errorf("request failed: %w", err),
 			Code:    ErrCodeNetwork,
 		}
 	}
@@ -140,32 +154,53 @@ func (b *BraveBackend) Search(opts SearchOptions) ([]SearchResult, error) {
 	if err != nil {
 		return nil, &BackendError{
 			Backend: b.Name(),
-			Err:     fmt.Errorf("failed to read response: %v", err),
+			Err:     fmt.Errorf("failed to read response: %w", err),
 			Code:    ErrCodeInvalidResponse,
 		}
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		switch resp.StatusCode {
-		case 401, 403:
-			return nil, &BackendError{
+		code := resp.StatusCode
+		switch code {
+		case http.StatusUnauthorized:
+			return nil, (&BackendError{
 				Backend: b.Name(),
-				Err:     fmt.Errorf("authentication failed (HTTP %d)", resp.StatusCode),
+				Err:     fmt.Errorf("authentication failed (HTTP %d)", code),
 				Code:    ErrCodeAuth,
+			}).WithUnavailabilityReason(UnavailabilityCredentialsRejected)
+		case http.StatusForbidden:
+			return nil, &BackendError{Backend: b.Name(), Err: fmt.Errorf("authentication failed (HTTP %d)", code), Code: ErrCodeAuth}
+		case http.StatusUnprocessableEntity:
+			if braveErrorCode(body) == "SUBSCRIPTION_TOKEN_INVALID" {
+				return nil, (&BackendError{Backend: b.Name(), Err: fmt.Errorf("authentication failed (HTTP %d)", code), Code: ErrCodeAuth}).WithUnavailabilityReason(UnavailabilityCredentialsRejected)
 			}
 		case 429:
+			if braveErrorCode(body) == "QUOTA_LIMITED" {
+				backendErr := (&BackendError{
+					Backend: b.Name(),
+					Err:     fmt.Errorf("plan quota exhausted (HTTP %d)", code),
+					Code:    code,
+				}).WithUnavailabilityReason(UnavailabilityQuotaExhausted)
+				if delay, ok := brave.MonthlyResetDelay(resp.Header); ok {
+					backendErr.RetryAfter = delay
+				}
+				return nil, backendErr
+			}
 			return nil, &BackendError{
 				Backend: b.Name(),
-				Err:     fmt.Errorf("rate limited (HTTP %d)", resp.StatusCode),
+				Err:     fmt.Errorf("rate limited (HTTP %d)", code),
 				Code:    ErrCodeRateLimit,
 			}
-		default:
-			return nil, &BackendError{
-				Backend: b.Name(),
-				Err:     fmt.Errorf("HTTP %d", resp.StatusCode),
-				Code:    resp.StatusCode,
+		case http.StatusPaymentRequired:
+			errorCode := braveErrorCode(body)
+			if errorCode == "CREDIT_EXHAUSTED" || errorCode == "USAGE_LIMIT_EXCEEDED" {
+				return nil, (&BackendError{Backend: b.Name(), Err: fmt.Errorf("plan usage limit exceeded (HTTP %d)", code), Code: code}).WithUnavailabilityReason(UnavailabilityQuotaExhausted)
 			}
+			return nil, &BackendError{Backend: b.Name(), Err: fmt.Errorf("HTTP %d", code), Code: code}
+		default:
+			return nil, &BackendError{Backend: b.Name(), Err: fmt.Errorf("HTTP %d", code), Code: code}
 		}
+		return nil, &BackendError{Backend: b.Name(), Err: fmt.Errorf("HTTP %d", code), Code: code}
 	}
 
 	var braveResp braveSearchResponse
