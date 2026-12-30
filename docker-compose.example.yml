@@ -7,7 +7,7 @@
 #   FIRECRAWL_API_KEY       — Firecrawl API key (1,000 free credits/month)
 #   FIRECRAWL_ALLOW_KEYLESS — explicit opt-in to Firecrawl keyless REST; per-IP caps apply
 #   JINA_API_KEY            — Jina Search API key
-#   LINKUP_API_KEY          — Linkup Search API key (free tier: $20 monthly credit = ~4,000 standard searches)
+#   LINKUP_API_KEY          — Linkup Search API key (free tier: $20 monthly credit = ~4,000 standard searches; professional email required)
 #
 # Keyless mode: no API keys are required. Firecrawl keyless egress is disabled unless
 # FIRECRAWL_ALLOW_KEYLESS=true is explicitly set.

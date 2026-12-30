@@ -29,8 +29,8 @@ Client ───▶ searxng-gateway (:8080)
                     │       ├── Tavily  ├── round-robin, serial; continues only
                     │       ├── Serper  │   while distinct URLs < target.
                     │       ├── Firecrawl
-                    │       ├── Linkup
-                    │       └── Jina ───┘
+                    │       ├── Jina
+                    │       └── Linkup ─┘
                     │
                     └──▶ 3. Response: premium results first, then SearXNG-only
                             results; a URL both stages returned appears once, at
@@ -119,7 +119,7 @@ The gateway returns JSON in SearXNG format regardless of which backend provided 
 | `url` | Backend-specific URL | Deduplicated across all backends |
 | `content` | Backend-specific snippet | `description` from Brave; first highlight from Exa (falling back to its `text`/`summary`); `content`/`summary` from Tavily; `snippet` from Serper; first non-empty excerpt from Parallel; description from Firecrawl; Jina preferred description, otherwise content truncated to 500 Unicode code points; `name`/`content` from Linkup |
 | `content_is_fallback` | Gateway | `true` only when `content` is the gateway's absence label; never accepted from upstream and omitted on real snippets |
-| `engine` | Backend name | e.g. `"brave"`, `"exa"`, `"parallel"`, `"tavily"`, `"serper"`, `"firecrawl"`, `"jina", "linkup"`, or a SearXNG engine name; the label is ambiguous between a gateway premium provider and an upstream engine of the same name |
+| `engine` | Backend name | e.g. `"brave"`, `"exa"`, `"parallel"`, `"tavily"`, `"serper"`, `"firecrawl"`, `"jina"`, `"linkup"`, or a SearXNG engine name; the label is ambiguous between a gateway premium provider and an upstream engine of the same name |
 | `engines` | `[]string{engine}` for gateway providers; SearXNG results pass through upstream's array | List format for compatibility |
 | `score` | — | Not set by premium providers (omitted) |
 
