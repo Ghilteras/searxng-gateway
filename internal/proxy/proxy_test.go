@@ -2520,8 +2520,18 @@ func TestCancellationAndValidationDoNotTrip(t *testing.T) {
 		if bm.IsOpen("premium:brave") {
 			t.Fatal("caller cancellation tripped the breaker")
 		}
-		if delta := counterValueForLabels(t, "searxng_gateway_provider_attempts_total",
-			map[string]string{"provider": "brave", "phase": "primary", "outcome": "cancelled"}) - beforeCancelled; delta != 1 {
+		cancelledLabels := map[string]string{"provider": "brave", "phase": "primary", "outcome": "cancelled"}
+		deadline := time.Now().Add(2 * time.Second)
+		delta := counterValueForLabels(t, "searxng_gateway_provider_attempts_total", cancelledLabels) - beforeCancelled
+		for delta != 1 && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+			delta = counterValueForLabels(t, "searxng_gateway_provider_attempts_total", cancelledLabels) - beforeCancelled
+		}
+		if delta != 1 {
+			t.Fatalf("cancelled attempt delta = %v, want exactly 1", delta)
+		}
+		time.Sleep(5 * time.Millisecond)
+		if delta := counterValueForLabels(t, "searxng_gateway_provider_attempts_total", cancelledLabels) - beforeCancelled; delta != 1 {
 			t.Fatalf("cancelled attempt delta = %v, want exactly 1", delta)
 		}
 	})
