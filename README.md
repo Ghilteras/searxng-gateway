@@ -45,7 +45,7 @@ Client ───▶ searxng-gateway (:8080)
                     │                                                         │
                     ├──▶ 1b. FIRST premium call (exactly one admitted call) ──┘
                     │    next provider in round-robin: brave, exa, parallel,
-                    │    tavily, serper, firecrawl, jina (skips are not admitted calls)
+                    │    tavily, serper, firecrawl, jina, linkup (skips are not admitted calls)
                     │
                     ├──▶ 2. Serial premium top-up: round-robin, one provider
                     │    at a time, ONLY while distinct URLs
@@ -63,7 +63,7 @@ See [docs/architecture.md](docs/architecture.md) for the full design.
 
 ## Supported fallback providers
 
-The premium pool is automatically derived from configured provider API keys, in fixed round-robin order: brave, exa, parallel, tavily, serper, firecrawl, jina. Firecrawl is also enrolled without a key only when `FIRECRAWL_ALLOW_KEYLESS=true` explicitly opts in; there is no default anonymous egress. Jina is keyed only. Providers without a key or explicit Firecrawl opt-in are not enrolled. The first admitted premium call runs in parallel with the bounded SearXNG stage (skipped during cooldown); further providers run serially only until the accumulated distinct-URL count reaches `SUFFICIENT_MIN_RESULTS` (or all providers are tried, or the request budget expires).
+The premium pool is automatically derived from configured provider API keys, in fixed round-robin order: brave, exa, parallel, tavily, serper, firecrawl, jina, linkup. Firecrawl is also enrolled without a key only when `FIRECRAWL_ALLOW_KEYLESS=true` explicitly opts in; there is no default anonymous egress. Jina and Linkup are keyed only. Providers without a key or explicit Firecrawl opt-in are not enrolled. The first admitted premium call runs in parallel with the bounded SearXNG stage (skipped during cooldown); further providers run serially only until the accumulated distinct-URL count reaches `SUFFICIENT_MIN_RESULTS` (or all providers are tried, or the request budget expires).
 
 | Provider | Env var | Free tier | Production |
 |----------|---------|-----------|------------|
@@ -74,6 +74,7 @@ The premium pool is automatically derived from configured provider API keys, in 
 | Serper | `SERPER_API_KEY` | 2,500 free queries (monthly recurrence unverified) | ✅ Yes |
 | Firecrawl | `FIRECRAWL_API_KEY` (optional with explicit keyless opt-in) | 1,000 credits/mo; search costs 2 credits per 10 results | No |
 | Jina | `JINA_API_KEY` | 10M shared tokens, not monthly recurring | No |
+| Linkup | `LINKUP_API_KEY` | $20 credit topped up monthly (~4,000 standard searches; professional email required) | ✅ Yes |
 
 Example:
 ```bash
@@ -84,6 +85,7 @@ TAVILY_API_KEY=xxx
 SERPER_API_KEY=xxx
 FIRECRAWL_API_KEY=xxx
 JINA_API_KEY=xxx
+LINKUP_API_KEY=xxx
 # Optional; only use with no FIRECRAWL_API_KEY when you explicitly accept per-IP keyless REST caps:
 # FIRECRAWL_ALLOW_KEYLESS=true
 ```
@@ -92,7 +94,7 @@ Keyless mode (no API keys) works out of the box using SearXNG's free engines (Bi
 
 ### Quota, rate limits and provider enrollment
 
-Provider errors are classified before breaker accounting, and only compatible typed evidence establishes structural account unavailability: Brave 402 credit/usage errors or 429 QUOTA_LIMITED, Exa/Parallel 402 quota, Tavily 432/433 (quota) and 401 (credentials); bare 429 is `rate_limit` (transient) and bare 402 never satisfies structural clean-empty. Confirmed structural quota exhaustion opens that provider's circuit breaker on the first event and holds it for 1 hour or the provider's reset hint (Brave monthly `X-RateLimit-Reset`), floored by the 5-minute native timeout; every reopening on confirmed quota starts a fresh hold. All other genuine provider faults open after two consecutive failures for 5 minutes. When the hold expires, one half-open probe is admitted: a real success or genuine empty closes the circuit, a confirmed quota failure starts a fresh hold, and a neutral completion (caller cancellation/deadline) during a half-open quota probe is excluded without closing or reopening. Quota exhaustion is therefore temporary and self-healing: keep the provider's API key configured and let the breaker back off until the quota resets. Removing or blanking the key unenrolls the provider (`missing_key`) and does not reset the vendor account quota. `searxng_gateway_provider_eligibility{provider,reason}` reports the current state (`eligible`, `breaker_open`, `quota_exhausted`, `credentials_rejected`, `missing_key`, `invalid_config`); during a structural quota hold the eligibility reason is `quota_exhausted`, never `missing_key` for a configured provider.
+Provider errors are classified before breaker accounting, and only compatible typed evidence establishes structural account unavailability: Brave 402 credit/usage errors or 429 QUOTA_LIMITED, Exa/Parallel/Firecrawl/Jina/Linkup 402 quota, Tavily 432/433 (quota) and 401 (credentials); bare 429 is `rate_limit` (transient) and bare 402 never satisfies structural clean-empty. Confirmed structural quota exhaustion opens that provider's circuit breaker on the first event and holds it for 1 hour or the provider's reset hint (Brave monthly `X-RateLimit-Reset`), floored by the 5-minute native timeout; every reopening on confirmed quota starts a fresh hold. All other genuine provider faults open after two consecutive failures for 5 minutes. When the hold expires, one half-open probe is admitted: a real success or genuine empty closes the circuit, a confirmed quota failure starts a fresh hold, and a neutral completion (caller cancellation/deadline) during a half-open quota probe is excluded without closing or reopening. Quota exhaustion is therefore temporary and self-healing: keep the provider's API key configured and let the breaker back off until the quota resets. Removing or blanking the key unenrolls the provider (`missing_key`) and does not reset the vendor account quota. `searxng_gateway_provider_eligibility{provider,reason}` reports the current state (`eligible`, `breaker_open`, `quota_exhausted`, `credentials_rejected`, `missing_key`, `invalid_config`); during a structural quota hold the eligibility reason is `quota_exhausted`, never `missing_key` for a configured provider.
 
 ## Features
 
@@ -195,6 +197,7 @@ See [docs/architecture.md](docs/architecture.md#request-contract) for the reques
 | `FIRECRAWL_API_KEY` | — | no | Firecrawl API key |
 | `FIRECRAWL_ALLOW_KEYLESS` | `false` | no | Explicitly enroll Firecrawl's keyless REST search; per-IP daily caps apply and the cap values are undocumented |
 | `JINA_API_KEY` | — | no | Jina Search API key |
+| `LINKUP_API_KEY` | — | no | Linkup Search API key |
 | `SUFFICIENT_MIN_RESULTS` | `1` | no | Target distinct-URL result count; loop stops when reached (recommend 10 with premiums) |
 | `FALLBACK_TIMEOUT_SECONDS` | `8` | no | Hard total request budget: the bounded SearXNG stage plus the premium stage; accumulated nonempty results are returned at the deadline, and a first premium call still running at the deadline is abandoned rather than awaited (its results are discarded, its admission still counted) |
 | `SEARXNG_TIMEOUT_SECONDS` | `3` | no | Total SearXNG stage budget shared by the HTTP request and all retries/backoff; the stage is cancelled when it expires. A stage expiry while the parent request budget is still alive counts as a SearXNG failure; a parent-budget expiry or caller cancellation does not |

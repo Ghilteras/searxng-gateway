@@ -7,6 +7,7 @@
 #   FIRECRAWL_API_KEY       — Firecrawl API key (1,000 free credits/month)
 #   FIRECRAWL_ALLOW_KEYLESS — explicit opt-in to Firecrawl keyless REST; per-IP caps apply
 #   JINA_API_KEY            — Jina Search API key
+#   LINKUP_API_KEY          — Linkup Search API key (free tier: $20 monthly credit = ~4,000 standard searches)
 #
 # Keyless mode: no API keys are required. Firecrawl keyless egress is disabled unless
 # FIRECRAWL_ALLOW_KEYLESS=true is explicitly set.
@@ -46,6 +47,7 @@ services:
       - FIRECRAWL_API_KEY=${FIRECRAWL_API_KEY:-}
       - FIRECRAWL_ALLOW_KEYLESS=${FIRECRAWL_ALLOW_KEYLESS:-}
       - JINA_API_KEY=${JINA_API_KEY:-}
+      - LINKUP_API_KEY=${LINKUP_API_KEY:-}
       - LISTEN_ADDR=:8080
       - SUFFICIENT_MIN_RESULTS=10 # distinct-URL target for the premium stage (code default is 1; homelab stack runs 10)
       - CACHE_SIZE=1000

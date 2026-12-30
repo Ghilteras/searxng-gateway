@@ -7,7 +7,7 @@ import (
 )
 
 func TestSourceLabelAndLowResultsProviderVocabulary(t *testing.T) {
-	for _, engine := range []string{"firecrawl", "jina"} {
+	for _, engine := range []string{"firecrawl", "jina", "linkup"} {
 		if got := sourceLabel(engine); got != engine {
 			t.Errorf("sourceLabel(%q)=%q", engine, got)
 		}

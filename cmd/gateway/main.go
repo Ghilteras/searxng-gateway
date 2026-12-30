@@ -1,5 +1,5 @@
 // Gateway — HTTP search gateway in front of SearXNG and a pool of premium
-// providers (brave, exa, parallel, tavily, serper). Per uncached request the
+// providers (brave, exa, parallel, tavily, serper, firecrawl, jina, linkup). Per uncached request the
 // bounded SearXNG stage and the guaranteed first premium call run
 // concurrently; a serial premium top-up follows only while the distinct-URL
 // count is below SUFFICIENT_MIN_RESULTS. Premium results are listed first.

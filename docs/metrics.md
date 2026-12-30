@@ -14,8 +14,8 @@ what is present in any deployed instance.
 - `searxng_gateway_searxng_stage_duration_seconds` — duration of the complete SearXNG retry stage.
 - `searxng_gateway_searxng_stage_total{outcome}` — SearXNG stage outcome per uncached request.
 - `searxng_gateway_premium_stage_duration_seconds` — active premium-stage duration for an uncached request.
-- `searxng_gateway_search_results_total{source}` — results included in a freshly assembled response by `searxng`, `brave`, `exa`, `parallel`, `tavily`, `serper`, `firecrawl`, or `jina` (`other` for any other premium engine name); cache hits are not counted.
-- `searxng_gateway_premium_calls_per_request` — admitted premium calls per uncached request (0–7).
+- `searxng_gateway_search_results_total{source}` — results included in a freshly assembled response by `searxng`, `brave`, `exa`, `parallel`, `tavily`, `serper`, `firecrawl`, `jina`, or `linkup` (`other` for any other premium engine name); cache hits are not counted.
+- `searxng_gateway_premium_calls_per_request` — admitted premium calls per uncached request (0–8).
 - `searxng_gateway_search_request_duration_seconds` — complete `/search` handler duration, including response writing.
 - `searxng_gateway_results_count` — histogram of results returned per request.
 - `searxng_gateway_cache_size` — current number of entries in the in-memory LRU cache, updated on each SearXNG response.
@@ -26,7 +26,7 @@ what is present in any deployed instance.
 - `searxng_gateway_searxng_failure_streak` — consecutive SearXNG failures.
 - `searxng_gateway_searxng_cooldown_until_seconds` — Unix timestamp when the current SearXNG cooldown expires, or zero outside cooldown. Cooldown clears lazily on a request after expiry; alert on a value greater than `time()`, not merely greater than zero.
 - `searxng_gateway_engines_count` — distinct engines in the last response.
-- `searxng_gateway_engine_results_total{engine}` — result contributions keyed by `engine`. The label is ambiguous: premium providers write their own names into the same series (`brave`, `exa`, `parallel`, `tavily`, `serper`, `firecrawl`, `jina`), so a value may belong to a premium provider or to an upstream SearXNG engine of the same name. Do not read it as SearXNG-only.
+- `searxng_gateway_engine_results_total{engine}` — result contributions keyed by `engine`. The label is ambiguous: premium providers write their own names into the same series (`brave`, `exa`, `parallel`, `tavily`, `serper`, `firecrawl`, `jina`, `linkup`), so a value may belong to a premium provider or to an upstream SearXNG engine of the same name. Do not read it as SearXNG-only.
 - `searxng_gateway_engine_unresponsive_total{engine,reason}` — times an engine was reported unresponsive.
 - `searxng_gateway_engine_status{engine}` — whether an engine responded in the last request, based on SearXNG's unresponsive-engine list.
 - `searxng_gateway_retry_attempts_total{attempt,outcome,error_class}` — SearXNG retry attempts, including the first.

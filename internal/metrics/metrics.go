@@ -98,7 +98,7 @@ var (
 		Buckets: durationBuckets,
 	})
 	// SearchResultsTotal counts results included in a freshly assembled
-	// response by source ∈ {searxng, brave, exa, parallel, serper, tavily, firecrawl, jina}.
+	// response by source ∈ {searxng, brave, exa, parallel, serper, tavily, firecrawl, jina, linkup}.
 	// Cache hits are not counted.
 	SearchResultsTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
@@ -112,7 +112,7 @@ var (
 	PremiumCallsPerRequest = prometheus.NewHistogram(prometheus.HistogramOpts{
 		Name:    "searxng_gateway_premium_calls_per_request",
 		Help:    "Admitted premium-provider calls per uncached request",
-		Buckets: []float64{0, 1, 2, 3, 4, 5, 6, 7},
+		Buckets: []float64{0, 1, 2, 3, 4, 5, 6, 7, 8},
 	})
 	SearchRequestDuration = prometheus.NewHistogram(prometheus.HistogramOpts{
 		Name:    "searxng_gateway_search_request_duration_seconds",
@@ -136,7 +136,7 @@ var (
 	})
 	// LowResultsEngineResultsTotal counts result contributions by bounded
 	// primary engine for responses containing at most five results.
-	LowResultsEngines            = []string{"brave", "exa", "parallel", "serper", "tavily", "firecrawl", "jina", "marginalia", "mwmbl", "github", "stackoverflow", "arxiv", "pypi", "docker_hub", "other"}
+	LowResultsEngines            = []string{"brave", "exa", "parallel", "serper", "tavily", "firecrawl", "jina", "linkup", "marginalia", "mwmbl", "github", "stackoverflow", "arxiv", "pypi", "docker_hub", "other"}
 	LowResultsEngineResultsTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "searxng_gateway_low_results_engine_results_total",

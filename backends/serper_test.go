@@ -135,7 +135,7 @@ func TestSerperHTTPErrorClassification(t *testing.T) {
 }
 
 func TestConfiguredPoolOrderAndKeylessExclusion(t *testing.T) {
-	wantRoster := []string{"brave", "exa", "parallel", "tavily", "serper", "firecrawl", "jina"}
+	wantRoster := []string{"brave", "exa", "parallel", "tavily", "serper", "firecrawl", "jina", "linkup"}
 	if !reflect.DeepEqual(PremiumPoolOrder, wantRoster) {
 		t.Fatalf("PremiumPoolOrder=%v, want %v", PremiumPoolOrder, wantRoster)
 	}
@@ -153,7 +153,7 @@ func TestConfiguredPoolOrderAndKeylessExclusion(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("enrolled order=%v, want %v", got, want)
 	}
-	if contains(got, "serper") || contains(got, "firecrawl") || contains(got, "jina") {
+	if contains(got, "serper") || contains(got, "firecrawl") || contains(got, "jina") || contains(got, "linkup") {
 		t.Fatalf("keyless provider enrolled: %v", got)
 	}
 	m := NewManager()
@@ -167,7 +167,7 @@ func TestConfiguredPoolOrderAndKeylessExclusion(t *testing.T) {
 }
 
 func TestConfiguredPoolEnrollsFullRosterInOrder(t *testing.T) {
-	want := []string{"brave", "exa", "parallel", "tavily", "serper", "firecrawl", "jina"}
+	want := []string{"brave", "exa", "parallel", "tavily", "serper", "firecrawl", "jina", "linkup"}
 	for _, name := range want {
 		t.Setenv(strings.ToUpper(name)+"_API_KEY", name+"-key")
 	}
