@@ -15,7 +15,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
-	"github.com/sony/gobreaker"
+	"github.com/sony/gobreaker/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -48,13 +48,132 @@ type fakeBackend struct {
 	calls   atomic.Int64
 }
 
+func mustCache(t *testing.T) *cache.Cache {
+	t.Helper()
+	c, err := cache.New(20, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
 func recordTestBreakerFailure(t *testing.T, bm *breaker.Manager, engine, reason string) {
 	t.Helper()
 	done, _, err := bm.Allow(engine)
 	if err != nil {
 		t.Fatalf("breaker admission: %v", err)
 	}
-	done(false, reason)
+	done(breaker.Completion{Kind: breaker.CompletionFault, Reason: reason})
+}
+
+func TestAdmitPremiumCallQuotaAndCanaryPhases(t *testing.T) {
+	metrics.Init()
+	settings := func(engine string) breaker.EngineSettings {
+		return breaker.EngineSettings{Name: engine, MaxRequests: 1, Timeout: 15 * time.Millisecond, QuotaTimeout: 40 * time.Millisecond}
+	}
+	t.Run("confirmed quota opens on first call; bare 429 takes two", func(t *testing.T) {
+		for _, tc := range []struct {
+			name       string
+			err        error
+			wantFirst  gobreaker.State
+			wantCalls  int64
+			wantReason string
+		}{
+			{
+				name: "confirmed", err: (&backends.BackendError{Backend: "quota-confirmed", Code: 429}).WithUnavailabilityReason(backends.UnavailabilityQuotaExhausted),
+				wantFirst: gobreaker.StateOpen, wantCalls: 1, wantReason: backends.UnavailabilityQuotaExhausted,
+			},
+			{name: "bare", err: &backends.BackendError{Backend: "quota-bare", Code: 429}, wantFirst: gobreaker.StateOpen, wantCalls: 2, wantReason: "rate_limit"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var calls atomic.Int64
+				provider := &contextBackend{name: "quota-" + tc.name, fn: func(context.Context) ([]backends.SearchResult, error) {
+					calls.Add(1)
+					return nil, tc.err
+				}}
+				bm := breaker.NewWithSettings(settings)
+				p := newTestProxy(newCfg(), &fakeSearxng{resp: &searxng.Response{}}, mustCache(t), bm, provider)
+				id := premiumBreakerID(provider.Name())
+				for i := int64(0); i < tc.wantCalls; i++ {
+					_, _, _, _, admitted, _, _ := p.admitPremiumCall(context.Background(), "q", provider, id)
+					if !admitted {
+						t.Fatalf("call %d was not admitted", i+1)
+					}
+				}
+				if got := bm.State(id); got != tc.wantFirst {
+					t.Fatalf("state after %d calls = %v, want %v", tc.wantCalls, got, tc.wantFirst)
+				}
+				if tc.wantFirst == gobreaker.StateOpen {
+					_, _, eligibility, skip, admitted, _, _ := p.admitPremiumCall(context.Background(), "q", provider, id)
+					if admitted || skip != "breaker_open" || eligibility != tc.wantReason {
+						t.Fatalf("skip = admitted:%v skip:%q eligibility:%q", admitted, skip, eligibility)
+					}
+					if got := calls.Load(); got != tc.wantCalls {
+						t.Fatalf("provider calls = %d, want %d before skip", got, tc.wantCalls)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("RetryAfter holds and then admits a canary", func(t *testing.T) {
+		provider := &contextBackend{name: "quota-retry-after", fn: func(context.Context) ([]backends.SearchResult, error) {
+			return nil, (&backends.BackendError{Backend: "quota-retry-after", Code: 429, RetryAfter: 150 * time.Millisecond}).WithUnavailabilityReason(backends.UnavailabilityQuotaExhausted)
+		}}
+		bm := breaker.NewWithSettings(settings)
+		p := newTestProxy(newCfg(), &fakeSearxng{resp: &searxng.Response{}}, mustCache(t), bm, provider)
+		id := premiumBreakerID(provider.Name())
+		_, _, _, _, _, _, _ = p.admitPremiumCall(context.Background(), "q", provider, id)
+		time.Sleep(80 * time.Millisecond)
+		_, _, reason, skip, admitted, _, _ := p.admitPremiumCall(context.Background(), "q", provider, id)
+		if admitted || skip != "breaker_open" || reason != backends.UnavailabilityQuotaExhausted {
+			t.Fatalf("early admission = admitted:%v skip:%q reason:%q", admitted, skip, reason)
+		}
+		deadline := time.Now().Add(time.Second)
+		for bm.State(id) != gobreaker.StateHalfOpen && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		_, _, _, _, admitted, phase, _ := p.admitPremiumCall(context.Background(), "q", provider, id)
+		if !admitted || phase != "canary" {
+			t.Fatalf("post-hold admission = admitted:%v phase:%q, want canary", admitted, phase)
+		}
+	})
+
+	t.Run("cancelled quota canary remains half-open", func(t *testing.T) {
+		var calls atomic.Int64
+		provider := &contextBackend{name: "quota-cancel-canary", fn: func(ctx context.Context) ([]backends.SearchResult, error) {
+			switch calls.Add(1) {
+			case 1:
+				return nil, (&backends.BackendError{Backend: "quota-cancel-canary", Code: 429}).WithUnavailabilityReason(backends.UnavailabilityQuotaExhausted)
+			case 2:
+				<-ctx.Done()
+				return nil, ctx.Err()
+			default:
+				return nil, nil
+			}
+		}}
+		bm := breaker.NewWithSettings(settings)
+		p := newTestProxy(newCfg(), &fakeSearxng{resp: &searxng.Response{}}, mustCache(t), bm, provider)
+		id := premiumBreakerID(provider.Name())
+		_, _, _, _, _, _, _ = p.admitPremiumCall(context.Background(), "q", provider, id)
+		deadline := time.Now().Add(time.Second)
+		for bm.State(id) != gobreaker.StateHalfOpen && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, outcome, _, _, admitted, phase, _ := p.admitPremiumCall(ctx, "q", provider, id)
+		if !admitted || phase != "canary" || outcome != "cancelled" {
+			t.Fatalf("cancelled probe = admitted:%v phase:%q outcome:%q", admitted, phase, outcome)
+		}
+		if bm.State(id) != gobreaker.StateHalfOpen || bm.IsOpen(id) {
+			t.Fatalf("cancelled quota probe state = %v", bm.State(id))
+		}
+		_, _, _, _, admitted, phase, _ = p.admitPremiumCall(context.Background(), "q", provider, id)
+		if !admitted || phase != "canary" {
+			t.Fatalf("next probe = admitted:%v phase:%q, want canary", admitted, phase)
+		}
+	})
 }
 
 func TestAdmitPremiumCallPanicAccountsHalfOpenProbeOnce(t *testing.T) {
@@ -75,7 +194,7 @@ func TestAdmitPremiumCallPanicAccountsHalfOpenProbeOnce(t *testing.T) {
 	p := &Proxy{breakerMgr: bm}
 	panicker := &contextBackend{name: "panic-regression", fn: func(context.Context) ([]backends.SearchResult, error) { panic("provider panic") }}
 	before := providerAttemptCounter(t, "panic-regression", "canary", "panic")
-	_, outcome, _, _, admitted, callErr := p.admitPremiumCall(context.Background(), "q", panicker, id, "canary")
+	_, outcome, _, _, admitted, _, callErr := p.admitPremiumCall(context.Background(), "q", panicker, id)
 	if !admitted || outcome != "panic" || callErr == nil {
 		t.Fatalf("panic call admitted=%v outcome=%q err=%v", admitted, outcome, callErr)
 	}
@@ -95,7 +214,7 @@ func TestAdmitPremiumCallPanicAccountsHalfOpenProbeOnce(t *testing.T) {
 	recovered := &contextBackend{name: "panic-regression", fn: func(context.Context) ([]backends.SearchResult, error) {
 		return []backends.SearchResult{{URL: "https://recovered"}}, nil
 	}}
-	_, outcome, _, _, admitted, callErr = p.admitPremiumCall(context.Background(), "q", recovered, id, "canary")
+	_, outcome, _, _, admitted, _, callErr = p.admitPremiumCall(context.Background(), "q", recovered, id)
 	if !admitted || outcome != "success" || callErr != nil {
 		t.Fatalf("recovery call admitted=%v outcome=%q err=%v", admitted, outcome, callErr)
 	}
@@ -3376,7 +3495,7 @@ func TestSkippedProviderDoesNotCountAsForcedCall(t *testing.T) {
 				}
 				close(held)
 				<-release
-				probeDone(true, "")
+				probeDone(breaker.Completion{Kind: breaker.CompletionSuccess})
 			}()
 			<-held
 			if bm.IsOpen("premium:brave") {

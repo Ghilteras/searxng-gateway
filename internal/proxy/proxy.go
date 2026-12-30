@@ -63,7 +63,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sony/gobreaker"
+	"github.com/sony/gobreaker/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -524,20 +524,15 @@ func (p *Proxy) premiumLoop(
 			continue
 		}
 		id := premiumBreakerID(premium.Name())
-		phase := "primary"
-		if p.breakerMgr.State(id) == gobreaker.StateHalfOpen {
-			phase = "canary"
-		}
-
 		// Call the premium backend under real circuit-breaker admission.
 		providerCtx, providerSpan := otel.Tracer("sx/internal/proxy").Start(ctx, "premium.primary")
-		providerSpan.SetAttributes(attribute.String("provider", premium.Name()), attribute.String("phase", phase))
+		providerSpan.SetAttributes(attribute.String("provider", premium.Name()))
 		if ctx.Err() != nil {
 			providerSpan.End()
 			break
 		}
-		results, outcome, eligibilityReason, skip, admitted, callErr := p.admitPremiumCall(providerCtx, query, premium, id, phase)
-		providerSpan.SetAttributes(attribute.String("outcome", outcome), attribute.Int("result_count", len(results)))
+		results, outcome, eligibilityReason, skip, admitted, phase, callErr := p.admitPremiumCall(providerCtx, query, premium, id)
+		providerSpan.SetAttributes(attribute.String("provider", premium.Name()), attribute.String("phase", phase), attribute.String("outcome", outcome), attribute.Int("result_count", len(results)))
 		providerSpan.End()
 
 		if !admitted {
@@ -837,9 +832,12 @@ func (p *Proxy) admitPremiumCall(
 	query string,
 	provider backends.SearchBackend,
 	id string,
-	phase string,
-) (results []backends.SearchResult, outcome string, eligibilityReason string, skip string, admitted bool, callErr error) {
+) (results []backends.SearchResult, outcome string, eligibilityReason string, skip string, admitted bool, phase string, callErr error) {
 	done, snapshot, admissionErr := p.breakerMgr.Allow(id)
+	phase = "primary"
+	if snapshot.State == gobreaker.StateHalfOpen {
+		phase = "canary"
+	}
 	if admissionErr != nil {
 		if errors.Is(admissionErr, gobreaker.ErrOpenState) {
 			skip, eligibilityReason = "breaker_open", snapshot.Reason
@@ -848,7 +846,7 @@ func (p *Proxy) admitPremiumCall(
 		} else {
 			skip = "breaker_rejected"
 		}
-		return nil, "", eligibilityReason, skip, false, admissionErr
+		return nil, "", eligibilityReason, skip, false, phase, admissionErr
 	}
 	admitted = true
 	if diagnostics, _ := ctx.Value(requestDiagnosticsKey{}).(*requestDiagnostics); diagnostics != nil {
@@ -857,7 +855,7 @@ func (p *Proxy) admitPremiumCall(
 	completed := false
 	defer func() {
 		if !completed {
-			done(false, "panic")
+			done(breaker.Completion{Kind: breaker.CompletionFault, Reason: outcome})
 		}
 	}()
 	start := time.Now()
@@ -869,7 +867,7 @@ func (p *Proxy) admitPremiumCall(
 			outcome = "panic"
 			metrics.ProviderAttemptsTotal.WithLabelValues(provider.Name(), phase, outcome).Inc()
 			callErr = fmt.Errorf("provider %s panicked", provider.Name())
-			done(false, outcome)
+			done(breaker.Completion{Kind: breaker.CompletionFault, Reason: outcome})
 			completed = true
 		}
 	}()
@@ -886,20 +884,27 @@ func (p *Proxy) admitPremiumCall(
 	metrics.ProviderAttemptsTotal.WithLabelValues(provider.Name(), phase, outcome).Inc()
 	switch {
 	case outcome == "success" || outcome == "empty":
-		done(true, "")
+		done(breaker.Completion{Kind: breaker.CompletionSuccess})
 	case !premiumTrips(outcome):
 		// Caller cancellation, overall deadline, query validation or an
 		// unconfigured provider must never trip the breaker.
-		done(true, "")
+		done(breaker.Completion{Kind: breaker.CompletionNeutral})
 	default:
-		tripReason := outcome
+		reason := outcome
 		if isStructuralReason(eligibilityReason) {
-			tripReason = eligibilityReason
+			reason = eligibilityReason
 		}
-		done(false, tripReason)
+		c := breaker.Completion{Kind: breaker.CompletionFault, Reason: reason}
+		if outcome == "quota" && eligibilityReason == backends.UnavailabilityQuotaExhausted {
+			c.Kind = breaker.CompletionQuota
+			if backendErr != nil {
+				c.RetryAfter = backendErr.RetryAfter
+			}
+		}
+		done(c)
 	}
 	completed = true
-	return results, outcome, eligibilityReason, "", admitted, callErr
+	return results, outcome, eligibilityReason, "", admitted, phase, callErr
 }
 
 // recordSearxngSuccess resets the failure counter and clears any active cooldown.

@@ -406,13 +406,11 @@ func TestSearchEndpointTavilyStructuralOpenBreakerZeroResultHTTP(t *testing.T) {
 	r, calls := newHermeticTavilyRouter(t, 432, "quota exhausted")
 	beforeNoResults := requestOutcomeValue(t, "no_results")
 	beforeFail := requestOutcomeValue(t, "fallback_fail")
-	for _, query := range []string{"breaker-trip-one", "breaker-trip-two"} {
-		rr := httptest.NewRecorder()
-		r.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/search?q="+query, nil))
-		assertZeroResultHTTP(t, rr, http.StatusOK)
-	}
-	if got := calls.Load(); got != 2 {
-		t.Fatalf("Tavily HTTP calls before open-breaker request = %d, want 2", got)
+	rr := httptest.NewRecorder()
+	r.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/search?q=breaker-trip-one", nil))
+	assertZeroResultHTTP(t, rr, http.StatusOK)
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("Tavily HTTP calls before open-breaker request = %d, want 1", got)
 	}
 	if got := providerEligibilityValue(t, "tavily", "quota_exhausted"); got != 1 {
 		t.Fatalf("Tavily quota_exhausted eligibility = %v, want 1 after structural breaker trip", got)
@@ -422,21 +420,21 @@ func TestSearchEndpointTavilyStructuralOpenBreakerZeroResultHTTP(t *testing.T) {
 	previous := log.Writer()
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(previous) })
-	rr := httptest.NewRecorder()
+	rr = httptest.NewRecorder()
 	r.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/search?q=breaker-open-followup", nil))
 	// no_results requires admittedTotal > 0: the gateway must have admitted a
 	// premium call and observed it return empty. With every provider skipped,
 	// even for a frozen structural breaker cause, emptiness was not tested, so
 	// fallback_fail/502 is the honest outcome.
 	assertZeroResultHTTP(t, rr, http.StatusBadGateway)
-	if got := calls.Load(); got != 2 {
-		t.Fatalf("Tavily HTTP calls after breaker-open request = %d, want unchanged at 2", got)
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("Tavily HTTP calls after breaker-open request = %d, want unchanged at 1", got)
 	}
 	if got := providerSkipValue(t, "tavily", "breaker_open") - beforeSkipped; got != 1 {
 		t.Fatalf("breaker_open provider-skip delta = %v, want 1", got)
 	}
-	if got := requestOutcomeValue(t, "no_results") - beforeNoResults; got != 2 {
-		t.Fatalf("no_results delta = %v, want 2", got)
+	if got := requestOutcomeValue(t, "no_results") - beforeNoResults; got != 1 {
+		t.Fatalf("no_results delta = %v, want 1", got)
 	}
 	if got := requestOutcomeValue(t, "fallback_fail") - beforeFail; got != 1 {
 		t.Fatalf("fallback_fail delta = %v, want 1", got)
@@ -451,16 +449,14 @@ func TestSearchEndpointStructuralBreakerWithAdmittedEmptyProviderReturnsNoResult
 	r, tavilyCalls, braveCalls := newHermeticTwoProviderRouter(t)
 	beforeNoResults := requestOutcomeValue(t, "no_results")
 	beforeFail := requestOutcomeValue(t, "fallback_fail")
-	for _, query := range []string{"reachable-trip-one", "reachable-trip-two"} {
-		rr := httptest.NewRecorder()
-		r.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/search?q="+query, nil))
-		assertZeroResultHTTP(t, rr, http.StatusOK)
+	rr := httptest.NewRecorder()
+	r.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/search?q=reachable-trip-one", nil))
+	assertZeroResultHTTP(t, rr, http.StatusOK)
+	if got := tavilyCalls.Load(); got != 1 {
+		t.Fatalf("Tavily calls before open-breaker request = %d, want 1", got)
 	}
-	if got := tavilyCalls.Load(); got != 2 {
-		t.Fatalf("Tavily calls before open-breaker request = %d, want 2", got)
-	}
-	if got := braveCalls.Load(); got != 2 {
-		t.Fatalf("Brave calls before open-breaker request = %d, want 2", got)
+	if got := braveCalls.Load(); got != 1 {
+		t.Fatalf("Brave calls before open-breaker request = %d, want 1", got)
 	}
 	if got := providerEligibilityValue(t, "tavily", "quota_exhausted"); got != 1 {
 		t.Fatalf("Tavily quota_exhausted eligibility = %v, want 1", got)
@@ -470,20 +466,20 @@ func TestSearchEndpointStructuralBreakerWithAdmittedEmptyProviderReturnsNoResult
 	previous := log.Writer()
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(previous) })
-	rr := httptest.NewRecorder()
+	rr = httptest.NewRecorder()
 	r.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/search?q=reachable-open-followup", nil))
 	assertZeroResultHTTP(t, rr, http.StatusOK)
-	if got := tavilyCalls.Load(); got != 2 {
-		t.Fatalf("Tavily calls after breaker-open request = %d, want unchanged at 2", got)
+	if got := tavilyCalls.Load(); got != 1 {
+		t.Fatalf("Tavily calls after breaker-open request = %d, want unchanged at 1", got)
 	}
-	if got := braveCalls.Load(); got != 3 {
-		t.Fatalf("Brave calls after breaker-open request = %d, want 3 admitted empty calls", got)
+	if got := braveCalls.Load(); got != 2 {
+		t.Fatalf("Brave calls after breaker-open request = %d, want 2 admitted empty calls", got)
 	}
 	if got := providerSkipValue(t, "tavily", "breaker_open") - beforeSkipped; got != 1 {
 		t.Fatalf("breaker_open provider-skip delta = %v, want 1", got)
 	}
-	if got := requestOutcomeValue(t, "no_results") - beforeNoResults; got != 3 {
-		t.Fatalf("no_results delta = %v, want 3", got)
+	if got := requestOutcomeValue(t, "no_results") - beforeNoResults; got != 2 {
+		t.Fatalf("no_results delta = %v, want 2", got)
 	}
 	if got := requestOutcomeValue(t, "fallback_fail") - beforeFail; got != 0 {
 		t.Fatalf("fallback_fail delta = %v, want 0", got)

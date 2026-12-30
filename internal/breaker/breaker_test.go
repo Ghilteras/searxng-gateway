@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sony/gobreaker"
+	"github.com/sony/gobreaker/v2"
 )
 
 func failAdmission(t *testing.T, m *Manager, engine, reason string) {
@@ -15,12 +15,12 @@ func failAdmission(t *testing.T, m *Manager, engine, reason string) {
 	if err != nil {
 		t.Fatalf("admission for %s: %v", engine, err)
 	}
-	done(false, reason)
+	done(Completion{Kind: CompletionFault, Reason: reason})
 }
 
 func TestManagerSnapshotStatesAndUnknownDoesNotCreateEntry(t *testing.T) {
 	m := NewWithSettings(func(engine string) EngineSettings {
-		return EngineSettings{Name: engine, MaxRequests: 1, Timeout: 20 * time.Millisecond}
+		return EngineSettings{Name: engine, MaxRequests: 1, Timeout: 20 * time.Millisecond, QuotaTimeout: 20 * time.Millisecond}
 	})
 	if got := m.Snapshot("unknown"); got != (AdmissionSnapshot{State: gobreaker.StateClosed}) {
 		t.Fatalf("unknown snapshot = %#v", got)
@@ -51,7 +51,7 @@ func TestAllowBooleanCompletionControlsFailureAccounting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	done(true, "ignored") // cancellation/validation/empty outcomes are successes.
+	done(Completion{Kind: CompletionSuccess}) // cancellation/validation/empty outcomes are successes.
 	failAdmission(t, m, "premium:boolean", "first-provider-fault")
 	if got := m.Snapshot("premium:boolean"); got.State != gobreaker.StateClosed || got.Reason != "" {
 		t.Fatalf("one failure after success = %#v, want closed", got)
@@ -70,7 +70,7 @@ func TestOpenSnapshotWithEmptyTripReasonStaysUnknown(t *testing.T) {
 	if !errors.Is(err, gobreaker.ErrOpenState) {
 		t.Fatalf("open breaker admission error = %v, want ErrOpenState", err)
 	}
-	want := AdmissionSnapshot{State: gobreaker.StateOpen, Reason: ""}
+	want := AdmissionSnapshot{State: gobreaker.StateOpen, Reason: "unknown"}
 	if snapshot != want {
 		t.Fatalf("open snapshot with empty trip reason = %#v, want %#v", snapshot, want)
 	}
@@ -93,12 +93,12 @@ func TestAllowFreezesTripReasonAcrossOverlappingGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstDone(false, "transient-network")
-	tripDone(false, "structural-quota")
+	firstDone(Completion{Kind: CompletionFault, Reason: "transient-network"})
+	tripDone(Completion{Kind: CompletionFault, Reason: "structural-quota"})
 	if got := m.Snapshot("premium:overlap"); got != (AdmissionSnapshot{State: gobreaker.StateOpen, Reason: "structural-quota"}) {
 		t.Fatalf("snapshot after trip = %#v", got)
 	}
-	lateDone(false, "late-transient")
+	lateDone(Completion{Kind: CompletionFault, Reason: "late-transient"})
 	if got := m.Snapshot("premium:overlap"); got != (AdmissionSnapshot{State: gobreaker.StateOpen, Reason: "structural-quota"}) {
 		t.Fatalf("late completion rewrote trip provenance: %#v", got)
 	}
@@ -121,7 +121,7 @@ func TestAllowHalfOpenContentionKeepsBlockedProbeSlot(t *testing.T) {
 		}
 		close(entered)
 		<-release // provider probe remains in flight until the blocked call returns.
-		probeDone(true, "")
+		probeDone(Completion{Kind: CompletionSuccess})
 		probeResult <- nil
 	}()
 	select {
@@ -189,6 +189,102 @@ func TestManagerConcurrentTransitionsAndSnapshots(t *testing.T) {
 	}
 	close(start)
 	wg.Wait()
+}
+
+func TestConfirmedQuotaHoldAndRetryAfter(t *testing.T) {
+	t.Run("quota timeout opens on first completion and freezes reason", func(t *testing.T) {
+		m := NewWithSettings(func(engine string) EngineSettings {
+			return EngineSettings{Name: engine, MaxRequests: 1, Timeout: 15 * time.Millisecond, QuotaTimeout: 80 * time.Millisecond}
+		})
+		done, _, err := m.Allow("premium:quota-short")
+		if err != nil {
+			t.Fatal(err)
+		}
+		done(Completion{Kind: CompletionQuota, Reason: "quota_exhausted"})
+		if got := m.Snapshot("premium:quota-short"); got != (AdmissionSnapshot{State: gobreaker.StateOpen, Reason: "quota_exhausted"}) {
+			t.Fatalf("first quota completion snapshot = %#v", got)
+		}
+		if _, snap, err := m.Allow("premium:quota-short"); !errors.Is(err, gobreaker.ErrOpenState) || snap.Reason != "quota_exhausted" {
+			t.Fatalf("held admission = (%#v, %v), want frozen open quota reason", snap, err)
+		}
+		waitForState(t, m, "premium:quota-short", gobreaker.StateHalfOpen)
+	})
+
+	t.Run("retry after overrides quota timeout and is floored by native timeout", func(t *testing.T) {
+		m := NewWithSettings(func(engine string) EngineSettings {
+			return EngineSettings{Name: engine, MaxRequests: 1, Timeout: 15 * time.Millisecond, QuotaTimeout: 40 * time.Millisecond}
+		})
+		done, _, err := m.Allow("premium:quota-retry")
+		if err != nil {
+			t.Fatal(err)
+		}
+		done(Completion{Kind: CompletionQuota, Reason: "quota_exhausted", RetryAfter: 150 * time.Millisecond})
+		time.Sleep(80 * time.Millisecond)
+		if got := m.State("premium:quota-retry"); got != gobreaker.StateOpen {
+			t.Fatalf("state at 80ms = %v, want open", got)
+		}
+		waitForState(t, m, "premium:quota-retry", gobreaker.StateHalfOpen)
+		if _, snap, err := m.Allow("premium:quota-retry"); err != nil || snap.State != gobreaker.StateHalfOpen {
+			t.Fatalf("admission after RetryAfter = (%#v, %v), want half-open probe", snap, err)
+		}
+	})
+}
+
+func TestQuotaProbeCompletionsAndStaleCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		c    Completion
+		want gobreaker.State
+	}{
+		{"success recovers", Completion{Kind: CompletionSuccess}, gobreaker.StateClosed},
+		{"neutral excluded", Completion{Kind: CompletionNeutral}, gobreaker.StateHalfOpen},
+		{"quota reopens", Completion{Kind: CompletionQuota, Reason: "quota_again"}, gobreaker.StateOpen},
+		{"fault reopens natively", Completion{Kind: CompletionFault, Reason: "transient"}, gobreaker.StateOpen},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := NewWithSettings(func(engine string) EngineSettings {
+				return EngineSettings{Name: engine, MaxRequests: 1, Timeout: 30 * time.Millisecond, QuotaTimeout: 80 * time.Millisecond}
+			})
+			done, _, err := m.Allow("premium:quota-probe-" + tc.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done(Completion{Kind: CompletionQuota, Reason: "quota_initial"})
+			waitForState(t, m, "premium:quota-probe-"+tc.name, gobreaker.StateHalfOpen)
+			probe, snap, err := m.Allow("premium:quota-probe-" + tc.name)
+			if err != nil || snap.State != gobreaker.StateHalfOpen {
+				t.Fatalf("probe admission = (%#v, %v)", snap, err)
+			}
+			probe(tc.c)
+			if got := m.State("premium:quota-probe-" + tc.name); got != tc.want {
+				t.Fatalf("state after probe = %v, want %v", got, tc.want)
+			}
+			if tc.c.Kind == CompletionNeutral {
+				next, nextSnap, err := m.Allow("premium:quota-probe-" + tc.name)
+				if err != nil || nextSnap.State != gobreaker.StateHalfOpen {
+					t.Fatalf("next neutral probe = (%#v, %v)", nextSnap, err)
+				}
+				next(Completion{Kind: CompletionSuccess})
+			}
+			if tc.c.Kind == CompletionQuota {
+				if got := m.Snapshot("premium:quota-probe-" + tc.name).Reason; got != "quota_again" {
+					t.Fatalf("reopened quota reason = %q", got)
+				}
+			}
+		})
+	}
+
+	m := NewWithSettings(func(engine string) EngineSettings {
+		return EngineSettings{Name: engine, MaxRequests: 2, Timeout: 20 * time.Millisecond, QuotaTimeout: 80 * time.Millisecond}
+	})
+	a, _, _ := m.Allow("premium:stale-hold")
+	b, _, _ := m.Allow("premium:stale-hold")
+	b(Completion{Kind: CompletionQuota, Reason: "frozen"})
+	a(Completion{Kind: CompletionSuccess})
+	if got := m.Snapshot("premium:stale-hold"); got != (AdmissionSnapshot{State: gobreaker.StateOpen, Reason: "frozen"}) {
+		t.Fatalf("stale completion changed hold: %#v", got)
+	}
+	waitForState(t, m, "premium:stale-hold", gobreaker.StateHalfOpen)
 }
 
 func waitForState(t *testing.T, m *Manager, engine string, want gobreaker.State) {

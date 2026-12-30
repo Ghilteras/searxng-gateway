@@ -77,13 +77,12 @@ func TestV3StructuralProviderFailureAllowsNoResults(t *testing.T) {
 func TestV3StructuralBreakerRejectionUsesFrozenReason(t *testing.T) {
 	p, tavily := newStructuralPredicateProxy(t, breaker.New(), structuralTavilyFailure(432, backends.UnavailabilityQuotaExhausted, "plan limit"))
 	searchZeroResult(t, p, "structural-trip-one", true)
-	searchZeroResult(t, p, "structural-trip-two", true)
 	if !p.breakerMgr.IsOpen(premiumBreakerID("tavily")) {
 		t.Fatal("structural failures did not open Tavily breaker")
 	}
 	searchZeroResult(t, p, "structural-open-skip", true)
-	if got := tavily.calls.Load(); got != 2 {
-		t.Fatalf("Tavily calls = %d, want 2 (third request should be breaker-skipped)", got)
+	if got := tavily.calls.Load(); got != 1 {
+		t.Fatalf("Tavily calls = %d, want 1 (second request should be breaker-skipped)", got)
 	}
 }
 

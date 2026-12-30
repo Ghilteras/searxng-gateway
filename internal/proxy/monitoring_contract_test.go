@@ -30,6 +30,7 @@ func TestMonitoringContractStructuralBreakerTransitions(t *testing.T) {
 			bm := breaker.NewWithSettings(func(engine string) breaker.EngineSettings {
 				s := breaker.DefaultSettings()
 				s.Timeout = 20 * time.Millisecond
+				s.QuotaTimeout = 20 * time.Millisecond
 				return s
 			})
 			c, _ := cache.New(20, 0)
@@ -39,11 +40,18 @@ func TestMonitoringContractStructuralBreakerTransitions(t *testing.T) {
 			attemptLabels := map[string]string{"provider": provider, "phase": "primary", "outcome": map[string]string{"quota": "quota", "credentials": "auth"}[tc.name]}
 			beforeAttempts := counterValueForLabels(t, "searxng_gateway_provider_attempts_total", attemptLabels)
 			beforeSkips := counterValueForLabels(t, "searxng_gateway_provider_skips_total", map[string]string{"provider": provider, "reason": "breaker_open"})
-			for _, query := range []string{"first", "second"} {
+			callsBeforeOpen := 2
+			if tc.name == "quota" {
+				callsBeforeOpen = 1
+			}
+			for i, query := range []string{"first", "second"} {
+				if i == callsBeforeOpen {
+					break
+				}
 				_, _ = p.Search(context.Background(), provider+"-"+query)
 			}
 			if !bm.IsOpen("premium:" + provider) {
-				t.Fatal("two structural failures did not trip breaker")
+				t.Fatal("structural failure did not trip breaker")
 			}
 			_, _ = p.Search(context.Background(), provider+"-open-skip")
 			if delta := counterValueForLabels(t, "searxng_gateway_provider_skips_total", map[string]string{"provider": provider, "reason": "breaker_open"}) - beforeSkips; delta != 1 {
@@ -52,8 +60,8 @@ func TestMonitoringContractStructuralBreakerTransitions(t *testing.T) {
 			if got := gaugeValueForLabels(t, "searxng_gateway_provider_eligibility", map[string]string{"provider": provider, "reason": tc.reason}); got != 1 {
 				t.Fatalf("structural eligibility %q = %v, want 1", tc.reason, got)
 			}
-			if got := counterValueForLabels(t, "searxng_gateway_provider_attempts_total", attemptLabels) - beforeAttempts; got != 2 {
-				t.Fatalf("historical %s attempt delta = %v, want 2", attemptLabels["outcome"], got)
+			if got := counterValueForLabels(t, "searxng_gateway_provider_attempts_total", attemptLabels) - beforeAttempts; got != float64(callsBeforeOpen) {
+				t.Fatalf("historical %s attempt delta = %v, want %d", attemptLabels["outcome"], got, callsBeforeOpen)
 			}
 
 			deadline := time.Now().Add(time.Second)
@@ -71,8 +79,8 @@ func TestMonitoringContractStructuralBreakerTransitions(t *testing.T) {
 			if got := gaugeValueForLabels(t, "searxng_gateway_provider_eligibility", map[string]string{"provider": provider, "reason": "eligible"}); got != 1 {
 				t.Fatalf("recovered eligibility = %v, want 1", got)
 			}
-			if got := counterValueForLabels(t, "searxng_gateway_provider_attempts_total", attemptLabels) - beforeAttempts; got != 2 {
-				t.Fatalf("historical %s attempts changed during skip/recovery: %v, want 2", attemptLabels["outcome"], got)
+			if got := counterValueForLabels(t, "searxng_gateway_provider_attempts_total", attemptLabels) - beforeAttempts; got != float64(callsBeforeOpen) {
+				t.Fatalf("historical %s attempts changed during skip/recovery: %v, want %d", attemptLabels["outcome"], got, callsBeforeOpen)
 			}
 		})
 	}
