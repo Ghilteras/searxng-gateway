@@ -205,7 +205,7 @@ func (e *ExaBackend) searchAPI(ctx context.Context, query string, count int) ([]
 
 	req, err := http.NewRequestWithContext(ctx, "POST", e.BaseURL, bytes.NewReader(payload))
 	if err != nil {
-		return nil, &BackendError{Backend: e.Name(), Err: err, Code: ErrCodeNetwork}
+		return nil, &BackendError{Backend: e.Name(), Err: fmt.Errorf("failed to create request: %w", err), Code: ErrCodeNetwork}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -213,13 +213,13 @@ func (e *ExaBackend) searchAPI(ctx context.Context, query string, count int) ([]
 
 	resp, err := e.client.Do(req)
 	if err != nil {
-		return nil, &BackendError{Backend: e.Name(), Err: err, Code: ErrCodeNetwork}
+		return nil, &BackendError{Backend: e.Name(), Err: fmt.Errorf("request failed: %w", err), Code: ErrCodeNetwork}
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, &BackendError{Backend: e.Name(), Err: err, Code: ErrCodeInvalidResponse}
+		return nil, &BackendError{Backend: e.Name(), Err: fmt.Errorf("failed to read response: %w", err), Code: ErrCodeInvalidResponse}
 	}
 	if resp.StatusCode != http.StatusOK {
 		code := resp.StatusCode
@@ -286,7 +286,7 @@ func (e *ExaBackend) searchMCP(ctx context.Context, query string, count int) ([]
 		"numResults":  count,
 	})
 	if err != nil {
-		return nil, &BackendError{Backend: e.Name(), Err: err, Code: ErrCodeNetwork}
+		return nil, &BackendError{Backend: e.Name(), Err: fmt.Errorf("exa MCP search failed: %w", err), Code: ErrCodeNetwork}
 	}
 
 	var toolResult mcpToolCallResult

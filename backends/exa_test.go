@@ -1,6 +1,7 @@
 package backends
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -113,6 +114,7 @@ func TestExaAPIErrorClassification(t *testing.T) {
 		{"absent", 402, `{}`, 402, ""},
 		{"401", 401, "", ErrCodeAuth, UnavailabilityCredentialsRejected},
 		{"403", 403, "", ErrCodeAuth, ""},
+		{"429", 429, "", ErrCodeRateLimit, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -135,6 +137,22 @@ func TestExaAPIErrorClassification(t *testing.T) {
 				t.Fatalf("RetryAfter = %v, want 0", be.RetryAfter)
 			}
 		})
+	}
+}
+
+func TestExaAPICancellationPreservesCause(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	b := NewExaBackend(ExaModeAPI, "key", time.Second, "", "", 10)
+	b.BaseURL = srv.URL
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := b.Search(SearchOptions{Query: "q", Context: ctx})
+	var be *BackendError
+	if err == nil || !errors.As(err, &be) || be.Code != ErrCodeNetwork || !errors.Is(err, context.Canceled) {
+		t.Fatalf("Search error = %v, want network BackendError preserving context.Canceled", err)
 	}
 }
 

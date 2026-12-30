@@ -264,7 +264,7 @@ func TestV310SeriesRegisteredWithExpectedLabels(t *testing.T) {
 	for _, outcome := range []string{"success", "timeout", "error", "skipped_cooldown", "budget_capped"} {
 		SearxngStageTotal.WithLabelValues(outcome).Add(0)
 	}
-	for _, source := range []string{"searxng", "brave", "exa", "parallel", "serper", "tavily"} {
+	for _, source := range []string{"searxng", "brave", "exa", "firecrawl", "jina", "parallel", "serper", "tavily"} {
 		SearchResultsTotal.WithLabelValues(source).Add(0)
 	}
 	PremiumStageDuration.Observe(0.2)
@@ -297,7 +297,7 @@ func TestV310SeriesRegisteredWithExpectedLabels(t *testing.T) {
 	if got := labelValues("searxng_gateway_searxng_stage_total", "outcome"); !reflect.DeepEqual(got, wantOutcomes) {
 		t.Errorf("searxng_stage_total outcomes = %v, want %v", got, wantOutcomes)
 	}
-	wantSources := []string{"brave", "exa", "parallel", "searxng", "serper", "tavily"}
+	wantSources := []string{"brave", "exa", "firecrawl", "jina", "parallel", "searxng", "serper", "tavily"}
 	if got := labelValues("searxng_gateway_search_results_total", "source"); !reflect.DeepEqual(got, wantSources) {
 		t.Errorf("search_results_total sources = %v, want %v", got, wantSources)
 	}
@@ -314,6 +314,14 @@ func TestV310SeriesRegisteredWithExpectedLabels(t *testing.T) {
 	}
 	if !reflect.DeepEqual(bounds, durationBuckets) {
 		t.Errorf("premium_stage_duration buckets = %v, want %v", bounds, durationBuckets)
+	}
+	bounds = nil
+	for _, b := range byName["searxng_gateway_premium_calls_per_request"].GetMetric()[0].GetHistogram().GetBucket() {
+		bounds = append(bounds, b.GetUpperBound())
+	}
+	wantCallBounds := []float64{0, 1, 2, 3, 4, 5, 6, 7}
+	if !reflect.DeepEqual(bounds, wantCallBounds) {
+		t.Errorf("premium_calls_per_request buckets = %v, want %v", bounds, wantCallBounds)
 	}
 }
 

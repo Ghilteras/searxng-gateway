@@ -228,6 +228,29 @@ func TestConfirmedQuotaHoldAndRetryAfter(t *testing.T) {
 			t.Fatalf("admission after RetryAfter = (%#v, %v), want half-open probe", snap, err)
 		}
 	})
+
+	t.Run("retry after below native timeout is floored", func(t *testing.T) {
+		m := NewWithSettings(func(engine string) EngineSettings {
+			return EngineSettings{Name: engine, MaxRequests: 1, Timeout: 80 * time.Millisecond, QuotaTimeout: 200 * time.Millisecond}
+		})
+		start := time.Now()
+		done, _, err := m.Allow("premium:quota-floor")
+		if err != nil {
+			t.Fatal(err)
+		}
+		done(Completion{Kind: CompletionQuota, Reason: "quota_floor", RetryAfter: 10 * time.Millisecond})
+		m.breakers["premium:quota-floor"].mu.Lock()
+		holdUntil := m.breakers["premium:quota-floor"].holdUntil
+		m.breakers["premium:quota-floor"].mu.Unlock()
+		if got := holdUntil.Sub(start); got < 80*time.Millisecond {
+			t.Fatalf("effective hold = %v, want at least native timeout 80ms", got)
+		}
+		time.Sleep(20 * time.Millisecond)
+		if got := m.State("premium:quota-floor"); got != gobreaker.StateOpen {
+			t.Fatalf("state after 20ms = %v, want open", got)
+		}
+		waitForState(t, m, "premium:quota-floor", gobreaker.StateHalfOpen)
+	})
 }
 
 func TestQuotaProbeCompletionsAndStaleCompletion(t *testing.T) {
@@ -243,7 +266,7 @@ func TestQuotaProbeCompletionsAndStaleCompletion(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := NewWithSettings(func(engine string) EngineSettings {
-				return EngineSettings{Name: engine, MaxRequests: 1, Timeout: 30 * time.Millisecond, QuotaTimeout: 80 * time.Millisecond}
+				return EngineSettings{Name: engine, MaxRequests: 1, Timeout: 30 * time.Millisecond, QuotaTimeout: 500 * time.Millisecond}
 			})
 			done, _, err := m.Allow("premium:quota-probe-" + tc.name)
 			if err != nil {
@@ -267,22 +290,41 @@ func TestQuotaProbeCompletionsAndStaleCompletion(t *testing.T) {
 				next(Completion{Kind: CompletionSuccess})
 			}
 			if tc.c.Kind == CompletionQuota {
-				if got := m.Snapshot("premium:quota-probe-" + tc.name).Reason; got != "quota_again" {
-					t.Fatalf("reopened quota reason = %q", got)
+				engine := "premium:quota-probe-" + tc.name
+				if got := m.Snapshot(engine); got != (AdmissionSnapshot{State: gobreaker.StateOpen, Reason: "quota_again"}) {
+					t.Fatalf("reopened quota snapshot = %#v", got)
+				}
+				time.Sleep(60 * time.Millisecond)
+				if got := m.Snapshot(engine); got != (AdmissionSnapshot{State: gobreaker.StateOpen, Reason: "quota_again"}) {
+					t.Fatalf("quota hold after native timeout = %#v", got)
+				}
+				if _, snap, err := m.Allow(engine); !errors.Is(err, gobreaker.ErrOpenState) || snap.Reason != "quota_again" {
+					t.Fatalf("held admission = (%#v, %v), want quota_again", snap, err)
+				}
+				waitForState(t, m, engine, gobreaker.StateHalfOpen)
+			}
+			if tc.c.Kind == CompletionFault {
+				time.Sleep(60 * time.Millisecond)
+				if got := m.State("premium:quota-probe-" + tc.name); got != gobreaker.StateHalfOpen {
+					t.Fatalf("fault state after native timeout = %v, want half-open", got)
 				}
 			}
 		})
 	}
 
 	m := NewWithSettings(func(engine string) EngineSettings {
-		return EngineSettings{Name: engine, MaxRequests: 2, Timeout: 20 * time.Millisecond, QuotaTimeout: 80 * time.Millisecond}
+		return EngineSettings{Name: engine, MaxRequests: 2, Timeout: 30 * time.Millisecond, QuotaTimeout: 500 * time.Millisecond}
 	})
 	a, _, _ := m.Allow("premium:stale-hold")
 	b, _, _ := m.Allow("premium:stale-hold")
 	b(Completion{Kind: CompletionQuota, Reason: "frozen"})
+	time.Sleep(60 * time.Millisecond)
 	a(Completion{Kind: CompletionSuccess})
 	if got := m.Snapshot("premium:stale-hold"); got != (AdmissionSnapshot{State: gobreaker.StateOpen, Reason: "frozen"}) {
 		t.Fatalf("stale completion changed hold: %#v", got)
+	}
+	if _, snap, err := m.Allow("premium:stale-hold"); !errors.Is(err, gobreaker.ErrOpenState) || snap.Reason != "frozen" {
+		t.Fatalf("held admission = (%#v, %v), want frozen", snap, err)
 	}
 	waitForState(t, m, "premium:stale-hold", gobreaker.StateHalfOpen)
 }

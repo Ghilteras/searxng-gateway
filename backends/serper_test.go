@@ -135,6 +135,10 @@ func TestSerperHTTPErrorClassification(t *testing.T) {
 }
 
 func TestConfiguredPoolOrderAndKeylessExclusion(t *testing.T) {
+	wantRoster := []string{"brave", "exa", "parallel", "tavily", "serper", "firecrawl", "jina"}
+	if !reflect.DeepEqual(PremiumPoolOrder, wantRoster) {
+		t.Fatalf("PremiumPoolOrder=%v, want %v", PremiumPoolOrder, wantRoster)
+	}
 	for _, name := range PremiumPoolOrder {
 		t.Setenv(strings.ToUpper(name)+"_API_KEY", "")
 	}
@@ -159,6 +163,18 @@ func TestConfiguredPoolOrderAndKeylessExclusion(t *testing.T) {
 		if selected := m.NextAvailable(nil); selected.Name() != name {
 			t.Fatalf("round-robin selected %s, want %s", selected.Name(), name)
 		}
+	}
+}
+
+func TestConfiguredPoolEnrollsFullRosterInOrder(t *testing.T) {
+	want := []string{"brave", "exa", "parallel", "tavily", "serper", "firecrawl", "jina"}
+	for _, name := range want {
+		t.Setenv(strings.ToUpper(name)+"_API_KEY", name+"-key")
+	}
+	t.Setenv("FIRECRAWL_ALLOW_KEYLESS", "")
+	_, got, err := ConfiguredPool(time.Second, 0)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("enrolled order=%v, want %v, err=%v", got, want, err)
 	}
 }
 

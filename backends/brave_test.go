@@ -26,14 +26,14 @@ func TestBraveErrorClassification(t *testing.T) {
 		retry  time.Duration
 	}{
 		{"429 quota", 429, `{"error":{"code":"QUOTA_LIMITED"}}`, "1, 3600", 429, UnavailabilityQuotaExhausted, time.Hour},
-		{"429 rate limit", 429, `{"error":{"code":"RATE_LIMITED"}}`, "", ErrCodeRateLimit, "", 0},
+		{"429 rate limit", 429, `{"error":{"code":"RATE_LIMITED"}}`, "1, 3600", ErrCodeRateLimit, "", 0},
 		{"429 unknown", 429, `{"error":{"code":"OTHER"}}`, "", ErrCodeRateLimit, "", 0},
 		{"429 malformed", 429, `{`, "", ErrCodeRateLimit, "", 0},
-		{"402 credits", 402, `{"error":{"code":"CREDIT_EXHAUSTED"}}`, "", 402, UnavailabilityQuotaExhausted, 0},
+		{"402 credits", 402, `{"error":{"code":"CREDIT_EXHAUSTED"}}`, "1, 3600", 402, UnavailabilityQuotaExhausted, 0},
 		{"402 usage", 402, `{"error":{"code":"USAGE_LIMIT_EXCEEDED"}}`, "", 402, UnavailabilityQuotaExhausted, 0},
 		{"402 unknown", 402, `{"error":{"code":"OTHER"}}`, "", 402, "", 0},
 		{"401", 401, "", "", ErrCodeAuth, UnavailabilityCredentialsRejected, 0},
-		{"422 token", 422, `{"error":{"code":"SUBSCRIPTION_TOKEN_INVALID"}}`, "", ErrCodeAuth, UnavailabilityCredentialsRejected, 0},
+		{"422 token", 422, `{"error":{"code":"SUBSCRIPTION_TOKEN_INVALID"}}`, "1, 3600", ErrCodeAuth, UnavailabilityCredentialsRejected, 0},
 		{"422 other", 422, `{"error":{"code":"OTHER"}}`, "", 422, "", 0},
 		{"403", 403, "", "", ErrCodeAuth, "", 0},
 	}
