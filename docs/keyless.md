@@ -1,6 +1,6 @@
 # Keyless mode — zero API keys
 
-The gateway works without any paid API keys. In keyless mode, all searches use Tier 2 engines only (free, keyless).
+The gateway works without any paid API keys. By default, keyless mode uses Tier 2 engines only (free, keyless). Firecrawl is the only zero-key premium provider option, and it requires the explicit `FIRECRAWL_ALLOW_KEYLESS=true` opt-in.
 
 ## What you get
 
@@ -22,15 +22,20 @@ The gateway works without any paid API keys. In keyless mode, all searches use T
 - **No Google results** (Serper requires API key)
 - **No Brave fallback** (Brave requires API key)
 - **Mojeek API** (requires API key, £2 CPM)
+- **Firecrawl premium fallback by default** (keyless REST egress is not enabled unless explicitly opted in)
 
 ## Setup
 
 1. In `settings.yml`, keep `disabled: true` on `serper`, `brave`, and `mojeek api` engines
-2. Start the stack without env vars:
+2. Start the stack without provider env vars:
    ```bash
    docker compose -f docker-compose.example.yml up -d
    ```
-3. The gateway will still apply circuit breaker, retry, and caching — just without Tier 1 and Tier 3.
+3. The gateway will still apply circuit breaker, retry, and caching — just without Tier 1 and Tier 3. No API keys are needed, and no anonymous Firecrawl request is sent by default.
+
+## Explicit Firecrawl keyless opt-in
+
+Firecrawl is the only premium provider that can be enrolled without an API key. To enable its REST search without a key, set `FIRECRAWL_ALLOW_KEYLESS=true`. This is an explicit opt-in because keyless requests expose the host's IP and are subject to Firecrawl's per-IP daily caps (the cap values are undocumented). Leaving the variable unset or false keeps Firecrawl out of the pool and avoids silent anonymous egress. The gateway still uses zero API keys.
 
 ## Adding keys later
 
