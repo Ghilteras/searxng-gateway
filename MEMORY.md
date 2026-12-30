@@ -7,6 +7,12 @@ last_curated: 2026-11-24
 
 # MEMORY — searxng-gateway (checkout: /home/angelo/homelab-gateway)
 
+## 2026-12-29 — Quota-aware provider backoff and roster expansion
+
+→ journal: read 20261230-073227-723
+
+---
+
 ## 2026-11-24 — Gateway TOOLS.md snapshots evicted
 
 → journal: read 20261125-014310-617
