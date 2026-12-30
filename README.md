@@ -71,7 +71,7 @@ The premium pool is automatically derived from configured provider API keys, in 
 | Exa | `EXA_API_KEY` | $20 + $10/mo (~2,800 searches) | ✅ Yes |
 | Parallel | `PARALLEL_API_KEY` | Check current plan | No |
 | Tavily | `TAVILY_API_KEY` | 1,000 credits/mo | ✅ Yes |
-| Serper | `SERPER_API_KEY` | Homepage advertises 2,500 free queries; recurrence unverified | Pending key |
+| Serper | `SERPER_API_KEY` | 2,500 free queries (monthly recurrence unverified) | ✅ Yes |
 
 Example:
 ```bash
@@ -83,6 +83,10 @@ SERPER_API_KEY=xxx
 ```
 
 Keyless mode (no API keys) works out of the box using SearXNG's free engines (Bing, Wikipedia, GitHub, etc.). Premium providers require their respective API keys.
+
+### Quota, rate limits and provider enrollment
+
+Provider errors are classified before breaker accounting: HTTP 401/403 are `auth`, HTTP 402 and Tavily's 432/433 are `quota`, and HTTP 429 is `rate_limit`. Two consecutive genuine provider faults trip that provider's circuit breaker: it stays open for 5 minutes, then admits one half-open probe and closes on the first success (or reopens on failure). Quota exhaustion is therefore temporary and self-healing: keep the provider's API key configured and let the breaker back off until the quota resets. Removing or blanking the key unenrolls the provider (`missing_key`) and does not reset the vendor account quota. `searxng_gateway_provider_eligibility{provider,reason}` reports the current state (`eligible`, `breaker_open`, `quota_exhausted`, `credentials_rejected`, `missing_key`, `invalid_config`); expect `quota_exhausted` or `breaker_open` during backoff, never `missing_key` for a configured provider.
 
 ## Features
 
@@ -177,7 +181,7 @@ See [docs/architecture.md](docs/architecture.md#request-contract) for the reques
 | `EXA_MCP_TOOL` | `exa-web-search` | no | MCP tool name used for Exa searches |
 | `EXA_TIMEOUT_SECONDS` | `3` | no | HTTP timeout for the Exa backend only (other providers use `BRAVE_TIMEOUT_SECONDS`). The Exa API request uses search `type: fast` |
 | `PARALLEL_API_KEY` | — | no | Parallel Search API key |
-| `SERPER_API_KEY` | — | no | Serper API key for the SearXNG Serper engine |
+| `SERPER_API_KEY` | — | no | Serper Search API key for the gateway premium backend |
 | `TAVILY_API_KEY` | — | no | Tavily Search API key |
 | `TAVILY_SEARCH_DEPTH` | `basic` | no | Tavily search depth (`basic` or `advanced`) |
 | `TAVILY_INCLUDE_RAW_CONTENT` | `false` | no | Request full page content inline when `true` |

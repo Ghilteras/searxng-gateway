@@ -89,16 +89,18 @@ Uses `sony/gobreaker`. Each premium provider (and each SearXNG engine) gets its 
   - Failure → circuit re-opens for another 5 min.
 - **SearXNG is handled separately** via a binary cooldown counter (not `gobreaker`): after N consecutive SearXNG failures, the entire SearXNG call is skipped for the cooldown duration.
 
+**Quota faults and provider enrollment.** Provider HTTP failures are classified before breaker accounting: 401/403 are `auth`, 402 and Tavily's 432/433 are `quota`, and 429 is `rate_limit`. Quota is a genuine provider fault: the breaker opens after two consecutive quota faults, backs off for 5 minutes, then admits one half-open probe and closes on the first success after the quota resets. Quota exhaustion is temporary; keep the provider's key configured and leave it enrolled. Removing or blanking the key only changes the eligibility reason to `missing_key` and does not reset the vendor account quota. While a provider is in structural quota backoff, `searxng_gateway_provider_eligibility` reports `quota_exhausted` (or `breaker_open` for a transient trip cause).
+
 ## Supported backends
 
 The premium pool is derived from configured `<NAME>_API_KEY` variables; missing-key providers are not enrolled. Round-robin order is brave, exa, parallel, tavily, serper. The first admitted premium call runs in parallel with SearXNG, then further enrolled providers run serially only until the distinct-URL target is reached.
 
 | Backend | Factory name | Key env var | Keyless? | Notes |
 |---------|-------------|-------------|----------|-------|
-| Brave Search API | `brave` | `BRAVE_API_KEY` | No | `$5 credit = ~1,000 queries/mo` |
+| Brave Search API | `brave` | `BRAVE_API_KEY` | No | `$5 credit = ~1,000 queries/mo`; HTTP 402 → `quota` |
 | Exa | `exa` | `EXA_API_KEY` | No | Also supports MCP mode (`EXA_MCP_URL`). API requests use search `type: fast`; HTTP timeout `EXA_TIMEOUT_SECONDS` (default 3s). Requests `contents.highlights` (500 chars) with `contents.maxAgeHours: -1`, i.e. cached content only, so no live page fetch is added |
 | Parallel | `parallel` | `PARALLEL_API_KEY` | No | Auto-enrolled when key is configured |
-| Tavily | `tavily` | `TAVILY_API_KEY` | No | `TAVILY_SEARCH_DEPTH=basic\|advanced` |
+| Tavily | `tavily` | `TAVILY_API_KEY` | No | `TAVILY_SEARCH_DEPTH=basic\|advanced`; HTTP 432/433 → `quota` |
 | Serper | `serper` | `SERPER_API_KEY` | No | Homepage example; docs page returned 404; free-query recurrence unverified |
 
 All backends implement the `SearchBackend` interface in `backends/interface.go`. The `backends/factory.go` factory instantiates them from env vars. See [README](../README.md) for the full env var table and [keyless.md](keyless.md) for a zero-API-key setup.
