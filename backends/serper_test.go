@@ -138,6 +138,7 @@ func TestConfiguredPoolOrderAndKeylessExclusion(t *testing.T) {
 	for _, name := range PremiumPoolOrder {
 		t.Setenv(strings.ToUpper(name)+"_API_KEY", "")
 	}
+	t.Setenv("FIRECRAWL_ALLOW_KEYLESS", "")
 	t.Setenv("BRAVE_API_KEY", "brave")
 	t.Setenv("EXA_API_KEY", "exa")
 	_, got, err := ConfiguredPool(time.Second, 0)
@@ -148,7 +149,7 @@ func TestConfiguredPoolOrderAndKeylessExclusion(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("enrolled order=%v, want %v", got, want)
 	}
-	if contains(got, "serper") || contains(got, "jina") {
+	if contains(got, "serper") || contains(got, "firecrawl") || contains(got, "jina") {
 		t.Fatalf("keyless provider enrolled: %v", got)
 	}
 	m := NewManager()
@@ -158,6 +159,40 @@ func TestConfiguredPoolOrderAndKeylessExclusion(t *testing.T) {
 		if selected := m.NextAvailable(nil); selected.Name() != name {
 			t.Fatalf("round-robin selected %s, want %s", selected.Name(), name)
 		}
+	}
+}
+
+func TestConfiguredPoolFirecrawlAndJinaEnrollment(t *testing.T) {
+	for _, name := range PremiumPoolOrder {
+		t.Setenv(strings.ToUpper(name)+"_API_KEY", "")
+	}
+	t.Setenv("FIRECRAWL_ALLOW_KEYLESS", "true")
+	_, got, err := ConfiguredPool(time.Second, 0)
+	if err != nil || !reflect.DeepEqual(got, []string{"firecrawl"}) {
+		t.Fatalf("keyless firecrawl enrollment=%v err=%v", got, err)
+	}
+
+	t.Setenv("FIRECRAWL_ALLOW_KEYLESS", "")
+	t.Setenv("FIRECRAWL_API_KEY", "firecrawl")
+	_, got, err = ConfiguredPool(time.Second, 0)
+	if err != nil || !reflect.DeepEqual(got, []string{"firecrawl"}) {
+		t.Fatalf("firecrawl key enrollment=%v err=%v", got, err)
+	}
+
+	t.Setenv("FIRECRAWL_API_KEY", "")
+	t.Setenv("JINA_API_KEY", "jina")
+	_, got, err = ConfiguredPool(time.Second, 0)
+	if err != nil || !reflect.DeepEqual(got, []string{"jina"}) {
+		t.Fatalf("jina key enrollment=%v err=%v", got, err)
+	}
+
+	t.Setenv("BRAVE_API_KEY", "brave")
+	t.Setenv("EXA_API_KEY", "exa")
+	t.Setenv("FIRECRAWL_API_KEY", "firecrawl")
+	_, got, err = ConfiguredPool(time.Second, 0)
+	want := []string{"brave", "exa", "firecrawl", "jina"}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("combined enrollment=%v want=%v err=%v", got, want, err)
 	}
 }
 

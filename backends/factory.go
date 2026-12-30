@@ -9,12 +9,13 @@ import (
 
 // NewFromEnv creates a SearchBackend from environment variables.
 // It reads <NAME>_API_KEY and any provider-specific env vars.
-// PremiumPoolOrder fixes pool and round-robin order. Only these keyed backends
-// are automatically enrolled.
-var PremiumPoolOrder = []string{"brave", "exa", "parallel", "tavily", "serper"}
+// PremiumPoolOrder fixes pool and round-robin order. These backends enroll when
+// configured; Firecrawl also enrolls keyless when FIRECRAWL_ALLOW_KEYLESS=true.
+var PremiumPoolOrder = []string{"brave", "exa", "parallel", "tavily", "serper", "firecrawl", "jina"}
 
 // ConfiguredPool returns provider instances registered for eligibility
-// reporting and the ordered subset with configured API keys for enrollment.
+// reporting and the ordered subset available for enrollment (a configured API
+// key, or Firecrawl's explicit keyless opt-in).
 // timeout applies to every provider except Exa, which uses exaTimeout when it
 // is positive (otherwise timeout).
 func ConfiguredPool(timeout, exaTimeout time.Duration) ([]SearchBackend, []string, error) {
@@ -37,7 +38,7 @@ func ConfiguredPool(timeout, exaTimeout time.Duration) ([]SearchBackend, []strin
 	return all, enrolled, nil
 }
 
-// Supported names: brave, tavily, exa, parallel, serper.
+// Supported names: brave, tavily, exa, parallel, serper, firecrawl, jina.
 func NewFromEnv(name string, timeout time.Duration) (SearchBackend, error) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	apiKey := os.Getenv(strings.ToUpper(name) + "_API_KEY")
@@ -76,7 +77,17 @@ func NewFromEnv(name string, timeout time.Duration) (SearchBackend, error) {
 			timeout = 15 * time.Second
 		}
 		return NewSerperBackend(apiKey, timeout), nil
+	case "firecrawl":
+		if timeout == 0 {
+			timeout = 15 * time.Second
+		}
+		return NewFirecrawlBackend(apiKey, timeout, os.Getenv("FIRECRAWL_ALLOW_KEYLESS") == "true"), nil
+	case "jina":
+		if timeout == 0 {
+			timeout = 15 * time.Second
+		}
+		return NewJinaBackend(apiKey, timeout), nil
 	default:
-		return nil, fmt.Errorf("unknown backend: %q (available: brave, tavily, exa, parallel, serper)", name)
+		return nil, fmt.Errorf("unknown backend: %q (available: brave, tavily, exa, parallel, serper, firecrawl, jina)", name)
 	}
 }

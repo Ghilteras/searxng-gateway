@@ -327,7 +327,7 @@ func TestLowResultsEngineSeriesRegistered(t *testing.T) {
 		if family.GetName() != "searxng_gateway_low_results_engine_results_total" {
 			continue
 		}
-		want := []string{"arxiv", "brave", "docker_hub", "exa", "github", "marginalia", "mwmbl", "other", "parallel", "pypi", "serper", "stackoverflow", "tavily"}
+		want := []string{"arxiv", "brave", "docker_hub", "exa", "firecrawl", "github", "jina", "marginalia", "mwmbl", "other", "parallel", "pypi", "serper", "stackoverflow", "tavily"}
 		var got []string
 		for _, metric := range family.GetMetric() {
 			if len(metric.GetLabel()) != 1 || metric.GetLabel()[0].GetName() != "engine" {

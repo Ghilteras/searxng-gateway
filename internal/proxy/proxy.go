@@ -1143,12 +1143,12 @@ func collapseSpace(q string) string {
 // sourceLabel bounds the search_results_total{source} label to the known
 // premium providers; anything else is reported as "other".
 func sourceLabel(engine string) string {
-	switch engine {
-	case "brave", "exa", "parallel", "serper", "tavily":
-		return engine
-	default:
-		return "other"
+	for _, known := range backends.PremiumPoolOrder {
+		if engine == known {
+			return engine
+		}
 	}
+	return "other"
 }
 
 // lowResultsEngineLabel bounds the low-results attribution metric to its fixed
