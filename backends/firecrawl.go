@@ -88,7 +88,7 @@ func (f *FirecrawlBackend) Search(opts SearchOptions) ([]SearchResult, error) {
 		case http.StatusUnauthorized:
 			be := &BackendError{Backend: f.Name(), Err: fmt.Errorf("authentication failed (HTTP %d)", resp.StatusCode), Code: ErrCodeAuth}
 			if keyConfigured {
-				be.WithUnavailabilityReason(UnavailabilityCredentialsRejected)
+				be = be.WithUnavailabilityReason(UnavailabilityCredentialsRejected)
 			}
 			return nil, be
 		case http.StatusForbidden:

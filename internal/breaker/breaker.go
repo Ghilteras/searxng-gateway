@@ -187,7 +187,7 @@ func (m *Manager) allow(entry *breakerEntry) (func(Completion), AdmissionSnapsho
 	}
 	nativeDone, err := entry.cb.Allow()
 	if err != nil {
-		snap := AdmissionSnapshot{}
+		var snap AdmissionSnapshot
 		if errors.Is(err, gobreaker.ErrTooManyRequests) {
 			snap = AdmissionSnapshot{State: gobreaker.StateHalfOpen, Reason: ReasonContention}
 		} else if errors.Is(err, gobreaker.ErrOpenState) {

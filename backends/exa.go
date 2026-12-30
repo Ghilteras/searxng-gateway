@@ -232,7 +232,7 @@ func (e *ExaBackend) searchAPI(ctx context.Context, query string, count int) ([]
 			backendErr := &BackendError{Backend: e.Name(), Err: fmt.Errorf("HTTP %d", code), Code: code}
 			if exaQuotaTag(body) {
 				backendErr.Err = fmt.Errorf("account credits exhausted (HTTP %d)", code)
-				backendErr.WithUnavailabilityReason(UnavailabilityQuotaExhausted)
+				backendErr = backendErr.WithUnavailabilityReason(UnavailabilityQuotaExhausted)
 			}
 			return nil, backendErr
 		case http.StatusTooManyRequests:
